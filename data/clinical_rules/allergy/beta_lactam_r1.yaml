@@ -1,0 +1,53 @@
+schema_version: "1.0"
+rules:
+  - rule_id: "ALLERGY-BLACTAM-R1-AMOX-CEPHALEXIN"
+    allergen_group_code: "R1_AMINO_PENICILLIN"
+    target_group_code: "R1_AMINO_CEPHALOSPORIN_1G"
+    mechanism: "R1_SIDE_CHAIN"
+    risk_level: "high"
+    guidance: >
+      Shared aminobenzyl R1 side chain confers significant IgE-mediated cross-reactivity risk.
+      Avoid in patients with immediate aminopenicillin allergy; consider cefazolin (dissimilar R1 side chain) if clinically appropriate.
+    citations:
+      - source: "J Allergy Clin Immunol Pract"
+        title: "Drug Allergy: A 2022 Practice Parameter Update"
+        pmid: "36122838"
+
+  - rule_id: "ALLERGY-BLACTAM-R1-CEPHALEXIN-AMOX"
+    allergen_group_code: "R1_AMINO_CEPHALOSPORIN_1G"
+    target_group_code: "R1_AMINO_PENICILLIN"
+    mechanism: "R1_SIDE_CHAIN"
+    risk_level: "high"
+    guidance: >
+      Shared aminobenzyl R1 side chain confers significant IgE-mediated cross-reactivity risk between
+      first-generation amino-cephalosporins and aminopenicillins. Avoid and select an unrelated agent.
+    citations:
+      - source: "J Allergy Clin Immunol Pract"
+        title: "Drug Allergy: A 2022 Practice Parameter Update"
+        pmid: "36122838"
+
+  - rule_id: "ALLERGY-BLACTAM-R1-AMOX-CEFAZOLIN"
+    allergen_group_code: "R1_AMINO_PENICILLIN"
+    target_group_code: "R1_CEFAZOLIN_UNIQUE"
+    mechanism: "R1_SIDE_CHAIN"
+    risk_level: "negligible"
+    guidance: >
+      Dissimilar R1 side chain: cefazolin has a unique tetrazolylacetyl R1 side chain not shared with
+      penicillins, conferring negligible cross-reactivity in standard IgE-mediated penicillin allergy.
+    citations:
+      - source: "J Allergy Clin Immunol Pract"
+        title: "Drug Allergy: A 2022 Practice Parameter Update"
+        pmid: "36122838"
+
+  - rule_id: "ALLERGY-BLACTAM-R1-CEFAZOLIN-AMOX"
+    allergen_group_code: "R1_CEFAZOLIN_UNIQUE"
+    target_group_code: "R1_AMINO_PENICILLIN"
+    mechanism: "R1_SIDE_CHAIN"
+    risk_level: "negligible"
+    guidance: >
+      Dissimilar R1 side chain: aminopenicillins do not share cefazolin's unique R1 side chain,
+      conferring negligible cross-reactivity in standard IgE-mediated cefazolin allergy.
+    citations:
+      - source: "J Allergy Clin Immunol Pract"
+        title: "Drug Allergy: A 2022 Practice Parameter Update"
+        pmid: "36122838"

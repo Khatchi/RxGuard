@@ -19,7 +19,7 @@ func main() {
 	slog.SetDefault(logger)
 
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: etl <migrate|seed|create-key> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: etl <migrate|seed|verify|create-key> [flags]")
 		os.Exit(1)
 	}
 
@@ -51,15 +51,21 @@ func main() {
 		fs := flag.NewFlagSet("seed", flag.ExitOnError)
 		seedPath := fs.String("seed-file", "data/seed/clinical_seed.yaml", "path to clinical seed YAML")
 		ddiPath := fs.String("ddi-file", "data/clinical_rules/ddi/high_priority.yaml", "path to DDI rules YAML")
+		dosingPath := fs.String("dosing-file", "data/clinical_rules/dosing/renal_and_high_alert.yaml", "path to dosing rules YAML")
+		allergyPath := fs.String("allergy-file", "data/clinical_rules/allergy/beta_lactam_r1.yaml", "path to allergy rules YAML")
 		versionID := fs.String("version", "", "optional explicit dataset version ID")
+		verify := fs.Bool("verify", true, "run Clinical Verification Gate before publishing")
 		publish := fs.Bool("publish", true, "atomically promote dataset version to active")
 		_ = fs.Parse(os.Args[2:])
 
 		summary, err := etl.RunSeed(ctx, pool, etl.SeedOptions{
-			SeedPath:     *seedPath,
-			DDIRulesPath: *ddiPath,
-			VersionID:    *versionID,
-			Publish:      *publish,
+			SeedPath:         *seedPath,
+			DDIRulesPath:     *ddiPath,
+			DosingRulesPath:  *dosingPath,
+			AllergyRulesPath: *allergyPath,
+			VersionID:        *versionID,
+			Verify:           *verify,
+			Publish:          *publish,
 		})
 		if err != nil {
 			logger.Error("seed failed", "error", err)
@@ -71,7 +77,36 @@ func main() {
 			"clinical_drugs", summary.DrugsCount,
 			"products", summary.ProductsCount,
 			"ddi_rules", summary.DDIRulesCount,
+			"dosing_rules", summary.DosingRulesCount,
+			"allergy_rules", summary.AllergyRuleCount,
+			"verified_checks", summary.VerifiedChecks,
 			"published", summary.Published,
+		)
+
+	case "verify":
+		fs := flag.NewFlagSet("verify", flag.ExitOnError)
+		versionID := fs.String("version", "", "dataset version ID to verify (defaults to active)")
+		_ = fs.Parse(os.Args[2:])
+
+		q := sqlcgen.New(pool)
+		ver := *versionID
+		if ver == "" {
+			dv, err := q.GetActiveDatasetVersion(ctx)
+			if err != nil {
+				logger.Error("failed to resolve active dataset version", "error", err)
+				os.Exit(1)
+			}
+			ver = dv.VersionID
+		}
+		report, err := etl.VerifySnapshot(ctx, q, ver)
+		if err != nil {
+			logger.Error("verification gate failed", "dataset_version", ver, "error", err)
+			os.Exit(1)
+		}
+		logger.Info("clinical verification gate passed",
+			"dataset_version", report.VersionID,
+			"checks_passed", report.ChecksPassed,
+			"checks", report.Checks,
 		)
 
 	case "create-key":

@@ -111,11 +111,45 @@ type SeedDDIRule struct {
 	Citations         []map[string]any `yaml:"citations"`
 }
 
+type DosingRuleFile struct {
+	SchemaVersion string           `yaml:"schema_version"`
+	Rules         []SeedDosingRule `yaml:"rules"`
+}
+
+type SeedDosingRule struct {
+	RuleID          string           `yaml:"rule_id"`
+	SubstanceUNII   string           `yaml:"substance_unii"`
+	Population      string           `yaml:"population"`
+	IndicationCode  string           `yaml:"indication_code"`
+	IndicationLabel string           `yaml:"indication_label"`
+	Route           string           `yaml:"route"`
+	RuleSpec        map[string]any   `yaml:"rule_spec"`
+	Citations       []map[string]any `yaml:"citations"`
+}
+
+type AllergyRuleFile struct {
+	SchemaVersion string            `yaml:"schema_version"`
+	Rules         []SeedAllergyRule `yaml:"rules"`
+}
+
+type SeedAllergyRule struct {
+	RuleID            string           `yaml:"rule_id"`
+	AllergenGroupCode string           `yaml:"allergen_group_code"`
+	TargetGroupCode   string           `yaml:"target_group_code"`
+	Mechanism         string           `yaml:"mechanism"`
+	RiskLevel         string           `yaml:"risk_level"`
+	Guidance          string           `yaml:"guidance"`
+	Citations         []map[string]any `yaml:"citations"`
+}
+
 type SeedOptions struct {
-	SeedPath     string
-	DDIRulesPath string
-	VersionID    string
-	Publish      bool
+	SeedPath         string
+	DDIRulesPath     string
+	DosingRulesPath  string
+	AllergyRulesPath string
+	VersionID        string
+	Verify           bool
+	Publish          bool
 }
 
 type SeedSummary struct {
@@ -124,6 +158,9 @@ type SeedSummary struct {
 	DrugsCount       int
 	ProductsCount    int
 	DDIRulesCount    int
+	DosingRulesCount int
+	AllergyRuleCount int
+	VerifiedChecks   int
 	Published        bool
 }
 
@@ -146,6 +183,28 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 	var ddiRules DDIRuleFile
 	if err := yaml.Unmarshal(rawRules, &ddiRules); err != nil {
 		return nil, fmt.Errorf("parse ddi rules yaml: %w", err)
+	}
+
+	var dosingRules DosingRuleFile
+	if opts.DosingRulesPath != "" {
+		rawDosing, err := os.ReadFile(opts.DosingRulesPath)
+		if err != nil {
+			return nil, fmt.Errorf("read dosing rules %s: %w", opts.DosingRulesPath, err)
+		}
+		if err := yaml.Unmarshal(rawDosing, &dosingRules); err != nil {
+			return nil, fmt.Errorf("parse dosing rules yaml: %w", err)
+		}
+	}
+
+	var allergyRules AllergyRuleFile
+	if opts.AllergyRulesPath != "" {
+		rawAllergy, err := os.ReadFile(opts.AllergyRulesPath)
+		if err != nil {
+			return nil, fmt.Errorf("read allergy rules %s: %w", opts.AllergyRulesPath, err)
+		}
+		if err := yaml.Unmarshal(rawAllergy, &allergyRules); err != nil {
+			return nil, fmt.Errorf("parse allergy rules yaml: %w", err)
+		}
 	}
 
 	versionID := opts.VersionID
@@ -175,11 +234,13 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 	}
 
 	manifestBytes, err := json.Marshal(map[string]any{
-		"seed_tag":        seed.DatasetTag,
-		"substances":      len(seed.Substances),
-		"clinical_drugs":  len(seed.ClinicalDrugs),
-		"ddi_rules":       len(ddiRules.Rules),
-		"loaded_at_utc":   time.Now().UTC().Format(time.RFC3339),
+		"seed_tag":       seed.DatasetTag,
+		"substances":     len(seed.Substances),
+		"clinical_drugs": len(seed.ClinicalDrugs),
+		"ddi_rules":      len(ddiRules.Rules),
+		"dosing_rules":   len(dosingRules.Rules),
+		"allergy_rules":  len(allergyRules.Rules),
+		"loaded_at_utc":  time.Now().UTC().Format(time.RFC3339),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("marshal manifest: %w", err)
@@ -468,7 +529,66 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 		}
 	}
 
-	// 6. Atomic snapshot publish (if requested)
+	// 5b. Insert curated dosing rules
+	for _, r := range dosingRules.Rules {
+		sid, ok := uniiToID[r.SubstanceUNII]
+		if !ok {
+			return nil, fmt.Errorf("dosing rule %s references unknown substance UNII %s", r.RuleID, r.SubstanceUNII)
+		}
+		specJSON, err := json.Marshal(r.RuleSpec)
+		if err != nil {
+			return nil, fmt.Errorf("marshal dosing rule_spec %s: %w", r.RuleID, err)
+		}
+		citJSON, err := json.Marshal(r.Citations)
+		if err != nil {
+			return nil, fmt.Errorf("marshal dosing citations %s: %w", r.RuleID, err)
+		}
+		if err := q.InsertDosingRule(ctx, sqlcgen.InsertDosingRuleParams{
+			RuleID:           r.RuleID,
+			DatasetVersionID: versionID,
+			SubstanceID:      sid,
+			Population:       r.Population,
+			IndicationCode:   toPgText(r.IndicationCode),
+			IndicationLabel:  r.IndicationLabel,
+			Route:            strings.ToUpper(r.Route),
+			RuleSpec:         specJSON,
+			Citations:        citJSON,
+		}); err != nil {
+			return nil, fmt.Errorf("insert dosing rule %s: %w", r.RuleID, err)
+		}
+	}
+
+	// 5c. Insert curated allergy cross-reactivity rules
+	for _, r := range allergyRules.Rules {
+		citJSON, err := json.Marshal(r.Citations)
+		if err != nil {
+			return nil, fmt.Errorf("marshal allergy citations %s: %w", r.RuleID, err)
+		}
+		if err := q.InsertAllergyRule(ctx, sqlcgen.InsertAllergyRuleParams{
+			RuleID:            r.RuleID,
+			DatasetVersionID:  versionID,
+			AllergenGroupCode: r.AllergenGroupCode,
+			TargetGroupCode:   r.TargetGroupCode,
+			Mechanism:         r.Mechanism,
+			RiskLevel:         r.RiskLevel,
+			Guidance:          strings.TrimSpace(r.Guidance),
+			Citations:         citJSON,
+		}); err != nil {
+			return nil, fmt.Errorf("insert allergy rule %s: %w", r.RuleID, err)
+		}
+	}
+
+	// 6. Clinical Verification Gate (blocks atomic promotion if any golden clinical check fails)
+	verifiedChecks := 0
+	if opts.Verify {
+		report, err := VerifySnapshot(ctx, q, versionID)
+		if err != nil {
+			return nil, fmt.Errorf("clinical verification gate failed: %w", err)
+		}
+		verifiedChecks = report.ChecksPassed
+	}
+
+	// 7. Atomic snapshot publish (if requested)
 	if opts.Publish {
 		if err := q.ArchiveActiveDatasetVersions(ctx); err != nil {
 			return nil, fmt.Errorf("archive previous active version: %w", err)
@@ -483,12 +603,15 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 	}
 
 	return &SeedSummary{
-		VersionID:       versionID,
-		SubstancesCount: len(seed.Substances),
-		DrugsCount:      len(seed.ClinicalDrugs),
-		ProductsCount:   productsCount,
-		DDIRulesCount:   len(ddiRules.Rules),
-		Published:       opts.Publish,
+		VersionID:        versionID,
+		SubstancesCount:  len(seed.Substances),
+		DrugsCount:       len(seed.ClinicalDrugs),
+		ProductsCount:    productsCount,
+		DDIRulesCount:    len(ddiRules.Rules),
+		DosingRulesCount: len(dosingRules.Rules),
+		AllergyRuleCount: len(allergyRules.Rules),
+		VerifiedChecks:   verifiedChecks,
+		Published:        opts.Publish,
 	}, nil
 }
 
