@@ -1,8 +1,10 @@
 package ddi
 
 import (
+	"cmp"
 	"encoding/json"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -193,7 +195,7 @@ func Evaluate(meds []MedicationContext, rules []Rule, unmapped []UnmappedInput) 
 						involved = append(involved, name)
 					}
 				}
-				sort.Strings(involved)
+				slices.Sort(involved)
 				alerts = append(alerts, Alert{
 					RuleID:            rule.RuleID,
 					RuleKind:          rule.RuleKind,
@@ -211,12 +213,11 @@ func Evaluate(meds []MedicationContext, rules []Rule, unmapped []UnmappedInput) 
 	}
 
 	// Sort alerts by severity descending, then rule_id ascending for deterministic output
-	sort.Slice(alerts, func(i, j int) bool {
-		ri, rj := SeverityRank(alerts[i].Severity), SeverityRank(alerts[j].Severity)
-		if ri != rj {
-			return ri > rj
-		}
-		return alerts[i].RuleID < alerts[j].RuleID
+	slices.SortFunc(alerts, func(a, b Alert) int {
+		return cmp.Or(
+			cmp.Compare(SeverityRank(b.Severity), SeverityRank(a.Severity)),
+			cmp.Compare(a.RuleID, b.RuleID),
+		)
 	})
 
 	highest := SeverityNone
@@ -287,7 +288,7 @@ func collectDistinctPairs(meds []MedicationContext, precipitants, objects []int)
 			allSet[oName] = true
 		}
 	}
-	return sortedKeys(pSet), sortedKeys(oSet), sortedKeys(allSet)
+	return slices.Sorted(maps.Keys(pSet)), slices.Sorted(maps.Keys(oSet)), slices.Sorted(maps.Keys(allSet))
 }
 
 func findDistinctAssignment(groups [][]int, depth int, used map[int]bool) ([]int, bool) {
@@ -305,13 +306,4 @@ func findDistinctAssignment(groups [][]int, depth int, used map[int]bool) ([]int
 		delete(used, idx)
 	}
 	return nil, false
-}
-
-func sortedKeys(m map[string]bool) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }

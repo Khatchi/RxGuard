@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -68,13 +70,29 @@ func etagMatches(ifNoneMatch, currentETag string) bool {
 		return true
 	}
 	normCurrent := strings.TrimPrefix(currentETag, "W/")
-	for _, candidate := range strings.Split(inm, ",") {
+	for candidate := range strings.SplitSeq(inm, ",") {
 		c := strings.TrimSpace(candidate)
 		if c == currentETag || strings.TrimPrefix(c, "W/") == normCurrent {
 			return true
 		}
 	}
 	return false
+}
+
+// decodeStrictJSON enforces payload size bounds, rejects unknown fields (critical for clinical
+// payloads so typos like "weight" vs "weight_kg" are never silently dropped), and rejects
+// trailing tokens after the primary JSON object.
+func decodeStrictJSON(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return errors.New("request body must contain a single JSON object")
+	}
+	return nil
 }
 
 func writeProblem(w http.ResponseWriter, r *http.Request, status int, errType, title, detail string) {
