@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: RxGuard — Drug Knowledge & Clinical Decision Support (CDS) API
-  version: 0.1.0
+  version: 0.2.0
   description: >
     Stateless, PHI-free Drug Knowledge and Clinical Decision Support (CDS) API built on
     ISO IDMP / RxNorm canonical modeling, UCUM standardized units, and transparent Clinical Rules-as-Code.
@@ -137,6 +137,88 @@ paths:
           description: Prioritized directional DDI alerts with citations and unmapped_inputs
         "422":
           $ref: "#/components/responses/ProblemDetails"
+  /v1/cds/dosing/evaluate:
+    post:
+      summary: Evaluate renal tiers (eGFR/CrCl), weight-based ranges, and single/daily dose ceilings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [medications]
+              properties:
+                medications:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items: { $ref: "#/components/schemas/MedicationInput" }
+                patient: { $ref: "#/components/schemas/PatientInput" }
+      responses:
+        "200":
+          description: Prioritized dosing alerts with renal metrics and citations
+        "422":
+          $ref: "#/components/responses/ProblemDetails"
+  /v1/cds/allergies/check:
+    post:
+      summary: Check exact active moiety and beta-lactam R1 side-chain cross-reactivity (SCAR always escalates)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [medications, allergies]
+              properties:
+                medications:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items: { $ref: "#/components/schemas/MedicationInput" }
+                allergies:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items: { $ref: "#/components/schemas/AllergyInput" }
+                min_risk_level:
+                  type: string
+                  enum: [negligible, low, moderate, high]
+                  default: negligible
+      responses:
+        "200":
+          description: Allergy alerts (negligible R1 findings returned as severity=info unless filtered)
+        "422":
+          $ref: "#/components/responses/ProblemDetails"
+  /v1/cds/regimen-review:
+    post:
+      summary: Unified stateless Medication Regimen Review (metrics + DDI + dosing + allergy)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [medications]
+              properties:
+                medications:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items: { $ref: "#/components/schemas/MedicationInput" }
+                allergies:
+                  type: array
+                  maxItems: 50
+                  items: { $ref: "#/components/schemas/AllergyInput" }
+                patient: { $ref: "#/components/schemas/PatientInput" }
+                min_risk_level:
+                  type: string
+                  enum: [negligible, low, moderate, high]
+                  default: negligible
+      responses:
+        "200":
+          description: Unified prioritized clinical summary, alerts, unmapped_inputs, and disclaimer
+        "422":
+          $ref: "#/components/responses/ProblemDetails"
 components:
   securitySchemes:
     ApiKeyAuth:
@@ -158,6 +240,36 @@ components:
           enum: [RXNORM, NDC, UNII, ATC, DIN, GTIN]
         code:
           type: string
+    MedicationInput:
+      type: object
+      required: [system, code]
+      properties:
+        system: { type: string, enum: [RXNORM, NDC, UNII, ATC, DIN, GTIN] }
+        code: { type: string }
+        dose:
+          type: object
+          properties:
+            value: { type: string, example: "1000" }
+            ucum: { type: string, example: "mg" }
+            frequency: { type: string, example: "BID" }
+    AllergyInput:
+      type: object
+      required: [system, code]
+      properties:
+        system: { type: string, enum: [RXNORM, NDC, UNII, ATC] }
+        code: { type: string }
+        reaction_type:
+          type: string
+          enum: [ige_anaphylaxis, ige_urticaria, delayed_scar, sjs_ten, dress, severe_delayed, non_ige_intolerance, unknown]
+    PatientInput:
+      type: object
+      required: [age_years, sex, weight_kg, height_cm]
+      properties:
+        age_years: { type: integer }
+        sex: { type: string, enum: [male, female] }
+        weight_kg: { type: string }
+        height_cm: { type: string }
+        serum_creatinine_mg_dl: { type: string }
     ProblemDetails:
       type: object
       properties:
