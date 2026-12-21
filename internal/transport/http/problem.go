@@ -1,8 +1,12 @@
 package httpapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5/middleware"
 )
@@ -25,6 +29,52 @@ func writeJSON(w http.ResponseWriter, status int, datasetVersion string, payload
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
+}
+
+// writeCacheableJSON serializes JSON once, attaches a deterministic weak ETag scoped by
+// dataset_version, and responds with 304 Not Modified when If-None-Match matches.
+func writeCacheableJSON(w http.ResponseWriter, r *http.Request, status int, datasetVersion string, payload any) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		writeProblem(w, r, http.StatusInternalServerError, "encode-error", "Internal Server Error", "Failed to serialize response.")
+		return
+	}
+
+	sum := sha256.Sum256(body)
+	etag := fmt.Sprintf(`W/"%s-%s"`, datasetVersion, hex.EncodeToString(sum[:8]))
+
+	if datasetVersion != "" {
+		w.Header().Set("X-Dataset-Version", datasetVersion)
+	}
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "public, max-age=300")
+
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+func etagMatches(ifNoneMatch, currentETag string) bool {
+	inm := strings.TrimSpace(ifNoneMatch)
+	if inm == "" {
+		return false
+	}
+	if inm == "*" {
+		return true
+	}
+	normCurrent := strings.TrimPrefix(currentETag, "W/")
+	for _, candidate := range strings.Split(inm, ",") {
+		c := strings.TrimSpace(candidate)
+		if c == currentETag || strings.TrimPrefix(c, "W/") == normCurrent {
+			return true
+		}
+	}
+	return false
 }
 
 func writeProblem(w http.ResponseWriter, r *http.Request, status int, errType, title, detail string) {
