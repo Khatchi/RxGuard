@@ -75,6 +75,9 @@ func NewRouter(svc *app.Service, logger *slog.Logger, opts RouterOptions) http.H
 		r.Route("/cds", func(r chi.Router) {
 			r.Post("/metrics/calculate", s.handleCalculateMetrics)
 			r.Post("/interactions/check", s.handleCheckInteractions)
+			r.Post("/dosing/evaluate", s.handleEvaluateDosing)
+			r.Post("/allergies/check", s.handleCheckAllergies)
+			r.Post("/regimen-review", s.handleReviewRegimen)
 		})
 	})
 
@@ -206,6 +209,48 @@ func (s *Server) handleCheckInteractions(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	res, err := s.svc.CheckInteractions(r.Context(), req.Medications)
+	if err != nil {
+		s.handleServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res.DatasetVersion, res)
+}
+
+func (s *Server) handleEvaluateDosing(w http.ResponseWriter, r *http.Request) {
+	var req app.DosingEvaluateRequest
+	if err := decodeStrictJSON(w, r, 1<<20, &req); err != nil {
+		writeProblem(w, r, http.StatusBadRequest, "malformed-json", "Invalid Request Body", err.Error())
+		return
+	}
+	res, err := s.svc.EvaluateDosing(r.Context(), req)
+	if err != nil {
+		s.handleServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res.DatasetVersion, res)
+}
+
+func (s *Server) handleCheckAllergies(w http.ResponseWriter, r *http.Request) {
+	var req app.AllergyCheckRequest
+	if err := decodeStrictJSON(w, r, 1<<20, &req); err != nil {
+		writeProblem(w, r, http.StatusBadRequest, "malformed-json", "Invalid Request Body", err.Error())
+		return
+	}
+	res, err := s.svc.CheckAllergies(r.Context(), req)
+	if err != nil {
+		s.handleServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res.DatasetVersion, res)
+}
+
+func (s *Server) handleReviewRegimen(w http.ResponseWriter, r *http.Request) {
+	var req app.RegimenReviewRequest
+	if err := decodeStrictJSON(w, r, 1<<20, &req); err != nil {
+		writeProblem(w, r, http.StatusBadRequest, "malformed-json", "Invalid Request Body", err.Error())
+		return
+	}
+	res, err := s.svc.ReviewRegimen(r.Context(), req)
 	if err != nil {
 		s.handleServiceError(w, r, err)
 		return

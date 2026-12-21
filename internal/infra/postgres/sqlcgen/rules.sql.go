@@ -12,6 +12,41 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const insertAllergyRule = `-- name: InsertAllergyRule :exec
+INSERT INTO allergy_cross_reactivity_rules (
+    rule_id, dataset_version_id, allergen_group_code, target_group_code,
+    mechanism, risk_level, guidance, citations
+) VALUES (
+    $1, $2, $3, $4,
+    $5, $6, $7, $8
+)
+`
+
+type InsertAllergyRuleParams struct {
+	RuleID            string `json:"rule_id"`
+	DatasetVersionID  string `json:"dataset_version_id"`
+	AllergenGroupCode string `json:"allergen_group_code"`
+	TargetGroupCode   string `json:"target_group_code"`
+	Mechanism         string `json:"mechanism"`
+	RiskLevel         string `json:"risk_level"`
+	Guidance          string `json:"guidance"`
+	Citations         []byte `json:"citations"`
+}
+
+func (q *Queries) InsertAllergyRule(ctx context.Context, arg InsertAllergyRuleParams) error {
+	_, err := q.db.Exec(ctx, insertAllergyRule,
+		arg.RuleID,
+		arg.DatasetVersionID,
+		arg.AllergenGroupCode,
+		arg.TargetGroupCode,
+		arg.Mechanism,
+		arg.RiskLevel,
+		arg.Guidance,
+		arg.Citations,
+	)
+	return err
+}
+
 const insertDosingRule = `-- name: InsertDosingRule :exec
 INSERT INTO dosing_rules (
     rule_id, dataset_version_id, substance_id, population,
@@ -92,6 +127,44 @@ func (q *Queries) InsertInteractionRule(ctx context.Context, arg InsertInteracti
 	return err
 }
 
+const listAllergyRulesByVersion = `-- name: ListAllergyRulesByVersion :many
+SELECT
+    rule_id, dataset_version_id, allergen_group_code, target_group_code,
+    mechanism, risk_level, guidance, citations
+FROM allergy_cross_reactivity_rules
+WHERE dataset_version_id = $1
+ORDER BY rule_id
+`
+
+func (q *Queries) ListAllergyRulesByVersion(ctx context.Context, datasetVersionID string) ([]AllergyCrossReactivityRule, error) {
+	rows, err := q.db.Query(ctx, listAllergyRulesByVersion, datasetVersionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AllergyCrossReactivityRule{}
+	for rows.Next() {
+		var i AllergyCrossReactivityRule
+		if err := rows.Scan(
+			&i.RuleID,
+			&i.DatasetVersionID,
+			&i.AllergenGroupCode,
+			&i.TargetGroupCode,
+			&i.Mechanism,
+			&i.RiskLevel,
+			&i.Guidance,
+			&i.Citations,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDosingRulesByVersion = `-- name: ListDosingRulesByVersion :many
 SELECT
     rule_id, dataset_version_id, substance_id, population,
@@ -114,6 +187,74 @@ func (q *Queries) ListDosingRulesByVersion(ctx context.Context, datasetVersionID
 			&i.RuleID,
 			&i.DatasetVersionID,
 			&i.SubstanceID,
+			&i.Population,
+			&i.IndicationCode,
+			&i.IndicationLabel,
+			&i.Route,
+			&i.RuleSpec,
+			&i.Citations,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDosingRulesWithSubstanceByVersion = `-- name: ListDosingRulesWithSubstanceByVersion :many
+SELECT
+    dr.rule_id,
+    dr.dataset_version_id,
+    dr.substance_id,
+    s.unii AS substance_unii,
+    s.inn_name AS substance_inn_name,
+    s.display_name AS substance_display_name,
+    dr.population,
+    dr.indication_code,
+    dr.indication_label,
+    dr.route,
+    dr.rule_spec,
+    dr.citations
+FROM dosing_rules dr
+JOIN substances s ON s.substance_id = dr.substance_id
+WHERE dr.dataset_version_id = $1
+ORDER BY dr.rule_id
+`
+
+type ListDosingRulesWithSubstanceByVersionRow struct {
+	RuleID               string      `json:"rule_id"`
+	DatasetVersionID     string      `json:"dataset_version_id"`
+	SubstanceID          uuid.UUID   `json:"substance_id"`
+	SubstanceUnii        pgtype.Text `json:"substance_unii"`
+	SubstanceInnName     string      `json:"substance_inn_name"`
+	SubstanceDisplayName string      `json:"substance_display_name"`
+	Population           string      `json:"population"`
+	IndicationCode       pgtype.Text `json:"indication_code"`
+	IndicationLabel      string      `json:"indication_label"`
+	Route                string      `json:"route"`
+	RuleSpec             []byte      `json:"rule_spec"`
+	Citations            []byte      `json:"citations"`
+}
+
+func (q *Queries) ListDosingRulesWithSubstanceByVersion(ctx context.Context, datasetVersionID string) ([]ListDosingRulesWithSubstanceByVersionRow, error) {
+	rows, err := q.db.Query(ctx, listDosingRulesWithSubstanceByVersion, datasetVersionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDosingRulesWithSubstanceByVersionRow{}
+	for rows.Next() {
+		var i ListDosingRulesWithSubstanceByVersionRow
+		if err := rows.Scan(
+			&i.RuleID,
+			&i.DatasetVersionID,
+			&i.SubstanceID,
+			&i.SubstanceUnii,
+			&i.SubstanceInnName,
+			&i.SubstanceDisplayName,
 			&i.Population,
 			&i.IndicationCode,
 			&i.IndicationLabel,

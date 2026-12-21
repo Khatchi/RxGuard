@@ -1,7 +1,7 @@
 DATABASE_URL ?= postgres://rxguard:rxguard_dev@localhost:5439/rxguard?sslmode=disable
 REDIS_URL ?= redis://localhost:6380/0
 
-.PHONY: up down sqlc migrate seed create-key run-api test test-clinical vet
+.PHONY: up down sqlc migrate seed verify create-key run-api test test-clinical vet
 
 up:
 	docker compose -f deployments/docker-compose.yml up -d
@@ -16,7 +16,10 @@ migrate:
 	DATABASE_URL="$(DATABASE_URL)" go run ./cmd/etl migrate
 
 seed:
-	DATABASE_URL="$(DATABASE_URL)" go run ./cmd/etl seed --publish
+	DATABASE_URL="$(DATABASE_URL)" go run ./cmd/etl seed --verify --publish
+
+verify:
+	DATABASE_URL="$(DATABASE_URL)" go run ./cmd/etl verify
 
 create-key:
 	DATABASE_URL="$(DATABASE_URL)" go run ./cmd/etl create-key --owner "$${OWNER:-local-dev}" --tier "$${TIER:-developer}"
