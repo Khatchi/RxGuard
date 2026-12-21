@@ -103,6 +103,48 @@ func (q *Queries) GetClassesBySubstanceID(ctx context.Context, substanceID uuid.
 	return items, nil
 }
 
+const getClassesBySubstanceIDs = `-- name: GetClassesBySubstanceIDs :many
+SELECT sc.substance_id, pc.class_id, pc.system, pc.code, pc.name
+FROM pharm_classes pc
+JOIN substance_classes sc ON sc.class_id = pc.class_id
+WHERE sc.substance_id = ANY($1::uuid[])
+ORDER BY sc.substance_id, pc.system, pc.code
+`
+
+type GetClassesBySubstanceIDsRow struct {
+	SubstanceID uuid.UUID `json:"substance_id"`
+	ClassID     uuid.UUID `json:"class_id"`
+	System      string    `json:"system"`
+	Code        string    `json:"code"`
+	Name        string    `json:"name"`
+}
+
+func (q *Queries) GetClassesBySubstanceIDs(ctx context.Context, substanceIds []uuid.UUID) ([]GetClassesBySubstanceIDsRow, error) {
+	rows, err := q.db.Query(ctx, getClassesBySubstanceIDs, substanceIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetClassesBySubstanceIDsRow{}
+	for rows.Next() {
+		var i GetClassesBySubstanceIDsRow
+		if err := rows.Scan(
+			&i.SubstanceID,
+			&i.ClassID,
+			&i.System,
+			&i.Code,
+			&i.Name,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getSubstanceByID = `-- name: GetSubstanceByID :one
 SELECT
     substance_id, dataset_version_id, unii, cas_number, inchikey,

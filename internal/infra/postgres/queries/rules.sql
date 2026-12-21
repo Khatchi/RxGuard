@@ -34,3 +34,39 @@ SELECT
 FROM dosing_rules
 WHERE dataset_version_id = $1
 ORDER BY rule_id;
+
+-- name: ListDosingRulesWithSubstanceByVersion :many
+SELECT
+    dr.rule_id,
+    dr.dataset_version_id,
+    dr.substance_id,
+    s.unii AS substance_unii,
+    s.inn_name AS substance_inn_name,
+    s.display_name AS substance_display_name,
+    dr.population,
+    dr.indication_code,
+    dr.indication_label,
+    dr.route,
+    dr.rule_spec,
+    dr.citations
+FROM dosing_rules dr
+JOIN substances s ON s.substance_id = dr.substance_id
+WHERE dr.dataset_version_id = $1
+ORDER BY dr.rule_id;
+
+-- name: InsertAllergyRule :exec
+INSERT INTO allergy_cross_reactivity_rules (
+    rule_id, dataset_version_id, allergen_group_code, target_group_code,
+    mechanism, risk_level, guidance, citations
+) VALUES (
+    $1, $2, $3, $4,
+    $5, $6, $7, $8
+);
+
+-- name: ListAllergyRulesByVersion :many
+SELECT
+    rule_id, dataset_version_id, allergen_group_code, target_group_code,
+    mechanism, risk_level, guidance, citations
+FROM allergy_cross_reactivity_rules
+WHERE dataset_version_id = $1
+ORDER BY rule_id;

@@ -41,3 +41,10 @@ FROM pharm_classes pc
 JOIN substance_classes sc ON sc.class_id = pc.class_id
 WHERE sc.substance_id = $1
 ORDER BY pc.system, pc.code;
+
+-- name: GetClassesBySubstanceIDs :many
+SELECT sc.substance_id, pc.class_id, pc.system, pc.code, pc.name
+FROM pharm_classes pc
+JOIN substance_classes sc ON sc.class_id = pc.class_id
+WHERE sc.substance_id = ANY(sqlc.arg('substance_ids')::uuid[])
+ORDER BY sc.substance_id, pc.system, pc.code;
