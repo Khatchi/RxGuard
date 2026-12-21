@@ -1,0 +1,134 @@
+schema_version: "1.0"
+rules:
+  - rule_id: "DDI-CYP3A4-CLARITHROMYCIN-SIMVASTATIN"
+    rule_kind: "pair"
+    severity: "contraindicated"
+    evidence_level: "established"
+    mechanism_category: "PK_CYP3A4_INHIBITION"
+    directionality: "directed"
+    match_spec:
+      precipitant:
+        type: "substance_unii"
+        values: ["H1250JIK0A"] # Clarithromycin
+        routes: ["ORAL", "INTRAVENOUS"]
+      object:
+        type: "substance_unii"
+        values: ["AGG2FN16EV"] # Simvastatin
+        routes: ["ORAL"]
+    clinical_effects: >
+      Strong CYP3A4 and OATP1B1 inhibition by clarithromycin markedly increases simvastatin
+      systemic exposure (>10-fold AUC), creating severe risk of myopathy and rhabdomyolysis.
+    management: >
+      Concomitant use is contraindicated. Suspend simvastatin during clarithromycin therapy,
+      or select a non-CYP3A4 macrolide (e.g., azithromycin) or a non-CYP3A4 statin (e.g., pravastatin, rosuvastatin).
+    citations:
+      - source: "FDA DailyMed SPL"
+        title: "Simvastatin Prescribing Information - Contraindications & Drug Interactions"
+        url: "https://dailymed.nlm.nih.gov/"
+
+  - rule_id: "DDI-CYP2C9-FLUCONAZOLE-WARFARIN"
+    rule_kind: "pair"
+    severity: "major"
+    evidence_level: "established"
+    mechanism_category: "PK_CYP2C9_INHIBITION"
+    directionality: "directed"
+    match_spec:
+      precipitant:
+        type: "substance_unii"
+        values: ["8VZV102JFY"] # Fluconazole
+        routes: ["ORAL", "INTRAVENOUS"]
+      object:
+        type: "substance_unii"
+        values: ["5Q7ZVV76EI"] # Warfarin
+        routes: ["ORAL"]
+    clinical_effects: >
+      Fluconazole strongly inhibits CYP2C9-mediated clearance of S-warfarin, markedly increasing
+      INR and risk of major or fatal hemorrhage.
+    management: >
+      Monitor INR closely (within 3-5 days) and consider preemptive warfarin dose reduction
+      (typically 25-50%) or alternative antifungal therapy.
+    citations:
+      - source: "FDA DailyMed SPL"
+        title: "Warfarin Sodium Prescribing Information - Drug Interactions"
+        url: "https://dailymed.nlm.nih.gov/"
+
+  - rule_id: "DDI-CYP2C19-OMEPRAZOLE-CLOPIDOGREL"
+    rule_kind: "pair"
+    severity: "major"
+    evidence_level: "established"
+    mechanism_category: "PK_CYP2C19_PRODRUG_INHIBITION"
+    directionality: "directed"
+    match_spec:
+      precipitant:
+        type: "substance_unii"
+        values: ["KG60484QX9"] # Omeprazole
+        routes: ["ORAL"]
+      object:
+        type: "substance_unii"
+        values: ["A74586SNO7"] # Clopidogrel
+        routes: ["ORAL"]
+    clinical_effects: >
+      Omeprazole strongly inhibits CYP2C19, impairing metabolic bioactivation of clopidogrel
+      to its active thiol metabolite and reducing antiplatelet efficacy.
+    management: >
+      Avoid concomitant omeprazole with clopidogrel. Switch to a PPI with weaker CYP2C19
+      inhibition (e.g., pantoprazole) or an H2 receptor antagonist if gastroprotection is required.
+    citations:
+      - source: "FDA DailyMed SPL"
+        title: "Clopidogrel Bisulfate Prescribing Information - CYP2C19 Inhibitors"
+        url: "https://dailymed.nlm.nih.gov/"
+
+  - rule_id: "DDI-MULTI-TRIPLE-WHAMMY"
+    rule_kind: "multi_drug"
+    severity: "major"
+    evidence_level: "established"
+    mechanism_category: "PD_NEPHROTOXICITY_TRIPLE_WHAMMY"
+    directionality: "group"
+    match_spec:
+      required_groups:
+        - label: "Systemic NSAID"
+          type: "class_atc_prefix"
+          values: ["M01A"]
+          exclude_routes: ["TOPICAL", "OPHTHALMIC"]
+        - label: "ACE Inhibitor or ARB"
+          type: "class_atc_prefix"
+          values: ["C09A", "C09B", "C09C", "C09D"]
+        - label: "Diuretic"
+          type: "class_atc_prefix"
+          values: ["C03"]
+    clinical_effects: >
+      Concurrent afferent arteriolar vasoconstriction (NSAID), efferent arteriolar dilation
+      (ACEi/ARB), and intravascular volume depletion (diuretic) sharply elevate risk of acute kidney injury (AKI).
+    management: >
+      Avoid systemic NSAIDs in patients taking both an ACEi/ARB and a diuretic; prefer acetaminophen
+      or topical NSAIDs. If unavoidable, monitor serum creatinine, eGFR, and serum potassium closely.
+    citations:
+      - source: "BMJ"
+        title: "Concurrent use of diuretics, ACE inhibitors, ARBs and NSAIDs and risk of acute kidney injury"
+        pmid: "23299844"
+
+  - rule_id: "DDI-PD-NSAID-WARFARIN-BLEEDING"
+    rule_kind: "class_pair"
+    severity: "major"
+    evidence_level: "established"
+    mechanism_category: "PD_BLEEDING_SYNERGY"
+    directionality: "directed"
+    match_spec:
+      precipitant:
+        type: "class_atc_prefix"
+        values: ["M01A"]
+        exclude_routes: ["TOPICAL", "OPHTHALMIC"]
+      object:
+        type: "substance_unii"
+        values: ["5Q7ZVV76EI"] # Warfarin
+        routes: ["ORAL"]
+    clinical_effects: >
+      Systemic NSAIDs inhibit platelet aggregation and cause gastric mucosal injury, significantly
+      increasing risk of serious gastrointestinal and systemic bleeding when combined with warfarin.
+    management: >
+      Avoid systemic NSAIDs with warfarin whenever possible; consider acetaminophen or topical therapy.
+      If concurrent therapy is unavoidable, add gastroprotection (PPI) and monitor INR and bleeding signs.
+    citations:
+      - source: "FDA DailyMed SPL"
+        title: "Warfarin Sodium Prescribing Information - NSAIDs"
+        url: "https://dailymed.nlm.nih.gov/"

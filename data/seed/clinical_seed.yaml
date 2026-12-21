@@ -1,0 +1,545 @@
+schema_version: "1.0"
+dataset_tag: "seed-v1"
+
+sources:
+  - source_id: "RXNORM"
+    name: "RxNorm (Public Non-Restricted SABs)"
+    authority: "U.S. National Library of Medicine (NLM)"
+    license_type: "Public / UMLS Non-Restricted"
+    homepage_url: "https://www.nlm.nih.gov/research/umls/rxnorm/"
+  - source_id: "OPENFDA_NDC"
+    name: "OpenFDA NDC Directory & Drug Labels"
+    authority: "U.S. Food and Drug Administration (FDA)"
+    license_type: "CC0 1.0 Public Domain"
+    homepage_url: "https://open.fda.gov/"
+  - source_id: "DAILYMED_SPL"
+    name: "DailyMed Structured Product Labeling"
+    authority: "NLM / FDA"
+    license_type: "Public Domain"
+    homepage_url: "https://dailymed.nlm.nih.gov/"
+  - source_id: "WHO_ATC"
+    name: "WHO ATC/DDD Index"
+    authority: "WHO Collaborating Centre for Drug Statistics Methodology"
+    license_type: "Public Reference (Attributed)"
+    homepage_url: "https://atcddd.fhi.no/atc_ddd_index/"
+  - source_id: "CURATED_RULES"
+    name: "RxGuard Pharmacist-Curated Clinical Rules"
+    authority: "RxGuard Clinical Rules-as-Code"
+    license_type: "Apache-2.0"
+    homepage_url: "https://github.com/Khatchi/rxguard"
+
+pharm_classes:
+  - { system: "WHO_ATC", code: "A02BC01", name: "Omeprazole (Proton pump inhibitors)" }
+  - { system: "WHO_ATC", code: "A10BA02", name: "Metformin (Biguanides)" }
+  - { system: "WHO_ATC", code: "B01AA03", name: "Warfarin (Vitamin K antagonists)" }
+  - { system: "WHO_ATC", code: "B01AC04", name: "Clopidogrel (Platelet aggregation inhibitors)" }
+  - { system: "WHO_ATC", code: "C03AA03", name: "Hydrochlorothiazide (Thiazides, plain)" }
+  - { system: "WHO_ATC", code: "C08CA01", name: "Amlodipine (Dihydropyridine derivatives)" }
+  - { system: "WHO_ATC", code: "C09AA03", name: "Lisinopril (ACE inhibitors, plain)" }
+  - { system: "WHO_ATC", code: "C10AA01", name: "Simvastatin (HMG CoA reductase inhibitors)" }
+  - { system: "WHO_ATC", code: "J01CA04", name: "Amoxicillin (Penicillins with extended spectrum)" }
+  - { system: "WHO_ATC", code: "J01CR02", name: "Amoxicillin and beta-lactamase inhibitor" }
+  - { system: "WHO_ATC", code: "J01DB01", name: "Cefalexin (First-generation cephalosporins)" }
+  - { system: "WHO_ATC", code: "J01DB04", name: "Cefazolin (First-generation cephalosporins)" }
+  - { system: "WHO_ATC", code: "J01FA09", name: "Clarithromycin (Macrolides)" }
+  - { system: "WHO_ATC", code: "J01XA01", name: "Vancomycin (Glycopeptide antibacterials)" }
+  - { system: "WHO_ATC", code: "J02AC01", name: "Fluconazole (Triazole derivatives)" }
+  - { system: "WHO_ATC", code: "M01AB05", name: "Diclofenac (Acetic acid derivatives)" }
+  - { system: "WHO_ATC", code: "M01AE01", name: "Ibuprofen (Propionic acid derivatives)" }
+  - { system: "R1_SIDE_CHAIN", code: "R1_AMINO_PENICILLIN", name: "Aminopenicillin R1 side chain (amoxicillin/ampicillin)" }
+  - { system: "R1_SIDE_CHAIN", code: "R1_AMINO_CEPHALOSPORIN_1G", name: "Amino-cephalosporin R1 side chain (cephalexin/cefadroxil)" }
+  - { system: "R1_SIDE_CHAIN", code: "R1_CEFAZOLIN_UNIQUE", name: "Cefazolin distinct tetrazolylacetyl R1 side chain" }
+
+substances:
+  - unii: "804826J2HU"
+    cas_number: "26787-78-0"
+    inn_name: "amoxicillin"
+    display_name: "Amoxicillin"
+    substance_type: "moiety"
+    molecular_formula: "C16H19N3O5S"
+    molecular_weight: "365.40"
+    classes: ["WHO_ATC:J01CA04", "R1_SIDE_CHAIN:R1_AMINO_PENICILLIN"]
+    pk_profile: { renal_excretion_pct: 60, half_life_hours: "1.0-1.5" }
+    clinical_flags: { beta_lactam: true }
+
+  - unii: "23521W1S24"
+    cas_number: "58001-44-8"
+    inn_name: "clavulanic acid"
+    display_name: "Clavulanic Acid"
+    substance_type: "moiety"
+    molecular_formula: "C8H9NO5"
+    molecular_weight: "199.16"
+    classes: ["WHO_ATC:J01CR02"]
+    pk_profile: { renal_excretion_pct: 40, half_life_hours: "1.0" }
+    clinical_flags: { beta_lactamase_inhibitor: true }
+
+  - unii: "1J444QC288"
+    cas_number: "88150-42-9"
+    inn_name: "amlodipine"
+    display_name: "Amlodipine"
+    substance_type: "moiety"
+    molecular_formula: "C20H25ClN2O5"
+    molecular_weight: "408.88"
+    classes: ["WHO_ATC:C08CA01"]
+    pk_profile: { cyp_substrates: ["CYP3A4"], half_life_hours: "30-50" }
+    clinical_flags: {}
+
+  - unii: "864V2Q084H"
+    cas_number: "111470-99-6"
+    inn_name: "amlodipine besylate"
+    display_name: "Amlodipine Besylate"
+    substance_type: "salt"
+    parent_moiety_unii: "1J444QC288"
+    molecular_formula: "C26H31ClN2O8S"
+    molecular_weight: "567.05"
+    classes: ["WHO_ATC:C08CA01"]
+    pk_profile: { cyp_substrates: ["CYP3A4"] }
+    clinical_flags: {}
+
+  - unii: "H1250JIK0A"
+    cas_number: "81103-11-9"
+    inn_name: "clarithromycin"
+    display_name: "Clarithromycin"
+    substance_type: "moiety"
+    molecular_formula: "C38H69NO13"
+    molecular_weight: "747.95"
+    classes: ["WHO_ATC:J01FA09"]
+    pk_profile: { cyp_inhibitors_strong: ["CYP3A4"], pgp_inhibitor: true, half_life_hours: "3-7" }
+    clinical_flags: { qt_prolongation_risk: "known" }
+
+  - unii: "AGG2FN16EV"
+    cas_number: "79902-63-9"
+    inn_name: "simvastatin"
+    display_name: "Simvastatin"
+    substance_type: "moiety"
+    molecular_formula: "C25H38O5"
+    molecular_weight: "418.57"
+    classes: ["WHO_ATC:C10AA01"]
+    pk_profile: { cyp_substrates_sensitive: ["CYP3A4"], oatp1b1_substrate: true, half_life_hours: "2-5" }
+    clinical_flags: {}
+
+  - unii: "9100L32L2N"
+    cas_number: "657-24-9"
+    inn_name: "metformin"
+    display_name: "Metformin"
+    substance_type: "moiety"
+    molecular_formula: "C4H11N5"
+    molecular_weight: "129.16"
+    classes: ["WHO_ATC:A10BA02"]
+    pk_profile: { renal_excretion_pct: 90, half_life_hours: "4-8.7" }
+    clinical_flags: { renal_adjustment_required: true }
+
+  - unii: "5Q7ZVV76EI"
+    cas_number: "81-81-2"
+    inn_name: "warfarin"
+    display_name: "Warfarin"
+    substance_type: "moiety"
+    molecular_formula: "C19H16O4"
+    molecular_weight: "308.33"
+    classes: ["WHO_ATC:B01AA03"]
+    pk_profile: { cyp_substrates: ["CYP2C9", "CYP3A4", "CYP1A2"], half_life_hours: "20-60" }
+    clinical_flags: { narrow_therapeutic_index: true, high_alert: true, bleeding_risk: true }
+
+  - unii: "8VZV102JFY"
+    cas_number: "86386-73-4"
+    inn_name: "fluconazole"
+    display_name: "Fluconazole"
+    substance_type: "moiety"
+    molecular_formula: "C13H12F2N6O"
+    molecular_weight: "306.27"
+    classes: ["WHO_ATC:J02AC01"]
+    pk_profile: { cyp_inhibitors_strong: ["CYP2C9", "CYP2C19"], cyp_inhibitors_moderate: ["CYP3A4"], half_life_hours: "30" }
+    clinical_flags: { qt_prolongation_risk: "known" }
+
+  - unii: "E7199S1YWR"
+    cas_number: "83915-83-7"
+    inn_name: "lisinopril"
+    display_name: "Lisinopril"
+    substance_type: "moiety"
+    molecular_formula: "C21H31N3O5"
+    molecular_weight: "405.49"
+    classes: ["WHO_ATC:C09AA03"]
+    pk_profile: { renal_excretion_pct: 100, half_life_hours: "12" }
+    clinical_flags: { teratogenic_pllr_boxed: true, hyperkalemia_risk: true }
+
+  - unii: "0J48LPH2TH"
+    cas_number: "58-93-5"
+    inn_name: "hydrochlorothiazide"
+    display_name: "Hydrochlorothiazide"
+    substance_type: "moiety"
+    molecular_formula: "C7H8ClN3O4S2"
+    molecular_weight: "297.74"
+    classes: ["WHO_ATC:C03AA03"]
+    pk_profile: { renal_excretion_pct: 95, half_life_hours: "6-15" }
+    clinical_flags: {}
+
+  - unii: "WK2XYI10QM"
+    cas_number: "15687-27-1"
+    inn_name: "ibuprofen"
+    display_name: "Ibuprofen"
+    substance_type: "moiety"
+    molecular_formula: "C13H18O2"
+    molecular_weight: "206.28"
+    classes: ["WHO_ATC:M01AE01"]
+    pk_profile: { cyp_substrates: ["CYP2C9"], half_life_hours: "2" }
+    clinical_flags: { nephrotoxic_risk: true, bleeding_risk: true }
+
+  - unii: "144O8QL0L1"
+    cas_number: "15307-86-5"
+    inn_name: "diclofenac"
+    display_name: "Diclofenac"
+    substance_type: "moiety"
+    molecular_formula: "C14H11Cl2NO2"
+    molecular_weight: "296.15"
+    classes: ["WHO_ATC:M01AB05"]
+    pk_profile: { cyp_substrates: ["CYP2C9"], half_life_hours: "2" }
+    clinical_flags: { nephrotoxic_risk: true, bleeding_risk: true }
+
+  - unii: "6Q205EH1VU"
+    cas_number: "1404-90-6"
+    inn_name: "vancomycin"
+    display_name: "Vancomycin"
+    substance_type: "moiety"
+    molecular_formula: "C66H75Cl2N9O24"
+    molecular_weight: "1449.25"
+    classes: ["WHO_ATC:J01XA01"]
+    pk_profile: { renal_excretion_pct: 85, half_life_hours: "4-6" }
+    clinical_flags: { narrow_therapeutic_index: true, renal_adjustment_required: true, nephrotoxic_risk: true }
+
+  - unii: "OBN7UDS42Y"
+    cas_number: "15686-71-2"
+    inn_name: "cephalexin"
+    display_name: "Cephalexin"
+    substance_type: "moiety"
+    molecular_formula: "C16H17N3O4S"
+    molecular_weight: "347.39"
+    classes: ["WHO_ATC:J01DB01", "R1_SIDE_CHAIN:R1_AMINO_CEPHALOSPORIN_1G"]
+    pk_profile: { renal_excretion_pct: 90, half_life_hours: "0.9-1.2" }
+    clinical_flags: { beta_lactam: true }
+
+  - unii: "IHS69L0Y4T"
+    cas_number: "25953-19-9"
+    inn_name: "cefazolin"
+    display_name: "Cefazolin"
+    substance_type: "moiety"
+    molecular_formula: "C14H14N8O4S3"
+    molecular_weight: "454.51"
+    classes: ["WHO_ATC:J01DB04", "R1_SIDE_CHAIN:R1_CEFAZOLIN_UNIQUE"]
+    pk_profile: { renal_excretion_pct: 80, half_life_hours: "1.8" }
+    clinical_flags: { beta_lactam: true }
+
+  - unii: "A74586SNO7"
+    cas_number: "113665-84-2"
+    inn_name: "clopidogrel"
+    display_name: "Clopidogrel"
+    substance_type: "moiety"
+    molecular_formula: "C16H16ClNO2S"
+    molecular_weight: "321.82"
+    classes: ["WHO_ATC:B01AC04"]
+    pk_profile: { cyp_activation_required: ["CYP2C19"], half_life_hours: "6" }
+    clinical_flags: { pgx_actionable: true, bleeding_risk: true }
+
+  - unii: "KG60484QX9"
+    cas_number: "73590-58-6"
+    inn_name: "omeprazole"
+    display_name: "Omeprazole"
+    substance_type: "moiety"
+    molecular_formula: "C17H19N3O3S"
+    molecular_weight: "345.42"
+    classes: ["WHO_ATC:A02BC01"]
+    pk_profile: { cyp_inhibitors_strong: ["CYP2C19"], half_life_hours: "0.5-1.0" }
+    clinical_flags: {}
+
+clinical_drugs:
+  - rxcui: "617296"
+    canonical_name: "amoxicillin 875 mg / clavulanate 125 mg Oral Tablet"
+    dosage_form: "Oral Tablet"
+    route: "ORAL"
+    is_combination: true
+    ingredients:
+      - { substance_unii: "804826J2HU", numerator_value: "875", numerator_ucum: "mg", denominator_value: "1", denominator_ucum: "1" }
+      - { substance_unii: "23521W1S24", numerator_value: "125", numerator_ucum: "mg", denominator_value: "1", denominator_ucum: "1" }
+    products:
+      - country_code: "US"
+        brand_name: "Augmentin"
+        is_generic: false
+        manufacturer_name: "USA Antibiotics"
+        regulatory_agency: "FDA"
+        marketing_status: "active"
+        approval_number: "NDA050720"
+        monograph_sections:
+          pllr_pregnancy: "Reproduction studies in pregnant rats and mice at doses up to 1200 mg/kg/day revealed no evidence of harm to the fetus."
+          pllr_lactation: "Amoxicillin is excreted in human milk; monitor breastfed infant for diarrhea or candidiasis."
+        packages:
+          - { code_system: "NDC", package_code: "43598000620", raw_code: "43598-006-20", package_description: "20 TABLET in 1 BOTTLE" }
+
+  - rxcui: "197361"
+    canonical_name: "amlodipine 5 mg Oral Tablet"
+    dosage_form: "Oral Tablet"
+    route: "ORAL"
+    is_combination: false
+    ingredients:
+      - { substance_unii: "864V2Q084H", basis_of_strength_unii: "1J444QC288", numerator_value: "5", numerator_ucum: "mg", denominator_value: "1", denominator_ucum: "1" }
+    products:
+      - country_code: "US"
+        brand_name: "Norvasc"
+        is_generic: false
+        manufacturer_name: "Viatris"
+        regulatory_agency: "FDA"
+        marketing_status: "active"
+        approval_number: "NDA019787"
+        packages:
+          - { code_system: "NDC", package_code: "00069153066", raw_code: "0069-1530-66", package_description: "90 TABLET in 1 BOTTLE" }
+
+  - rxcui: "197517"
+    canonical_name: "clarithromycin 500 mg Oral Tablet"
+    dosage_form: "Oral Tablet"
+    route: "ORAL"
+    is_combination: false
+    ingredients:
+      - { substance_unii: "H1250JIK0A", numerator_value: "500", numerator_ucum: "mg", denominator_value: "1", denominator_ucum: "1" }
+    products:
+      - country_code: "US"
+        brand_name: "Biaxin"
+        is_generic: false
+        manufacturer_name: "AbbVie"
+        regulatory_agency: "FDA"
+        marketing_status: "active"
+        approval_number: "NDA050662"
+        packages:
+          - { code_system: "NDC", package_code: "00074258660", raw_code: "0074-2586-60", package_description: "60 TABLET in 1 BOTTLE" }
+
+  - rxcui: "312961"
+    canonical_name: "simvastatin 40 mg Oral Tablet"
+    dosage_form: "Oral Tablet"
+    route: "ORAL"
+    is_combination: false
+    ingredients:
+      - { substance_unii: "AGG2FN16EV", numerator_value: "40", numerator_ucum: "mg", denominator_value: "1", denominator_ucum: "1" }
+    products:
+      - country_code: "US"
+        brand_name: "Zocor"
+        is_generic: false
+        manufacturer_name: "Organon"
+        regulatory_agency: "FDA"
+        marketing_status: "active"
+        approval_number: "NDA019766"
+        packages:
+          - { code_system: "NDC", package_code: "00006074931", raw_code: "0006-0749-31", package_description: "30 TABLET in 1 BOTTLE" }
+
+  - rxcui: "860975"
+    canonical_name: "metformin hydrochloride 500 mg Oral Tablet"
+    dosage_form: "Oral Tablet"
+    route: "ORAL"
+    is_combination: false
+    ingredients:
+      - { substance_unii: "9100L32L2N", numerator_value: "500", numerator_ucum: "mg", denominator_value: "1", denominator_ucum: "1" }
+    products:
+      - country_code: "US"
+        brand_name: "Glucophage"
+        is_generic: false
+        manufacturer_name: "Bristol-Myers Squibb"
+        regulatory_agency: "FDA"
+        marketing_status: "active"
+        approval_number: "NDA020357"
+        monograph_sections:
+          boxed_warning: "LACTIC ACIDOSIS: Postmarketing cases of metformin-associated lactic acidosis have resulted in death, hypothermia, hypotension, and resistant bradyarrhythmias."
+        packages:
+          - { code_system: "NDC", package_code: "00087606005", raw_code: "0087-6060-05", package_description: "100 TABLET in 1 BOTTLE" }
+
+  - rxcui: "855332"
+    canonical_name: "warfarin sodium 5 mg Oral Tablet"
+    dosage_form: "Oral Tablet"
+    route: "ORAL"
+    is_combination: false
+    ingredients:
+      - { substance_unii: "5Q7ZVV76EI", numerator_value: "5", numerator_ucum: "mg", denominator_value: "1", denominator_ucum: "1" }
+    products:
+      - country_code: "US"
+        brand_name: "Coumadin"
+        is_generic: false
+        manufacturer_name: "Bristol-Myers Squibb"
+        regulatory_agency: "FDA"
+        marketing_status: "active"
+        approval_number: "NDA009218"
+        monograph_sections:
+          boxed_warning: "BLEEDING RISK: Warfarin sodium can cause major or fatal bleeding. Perform regular INR monitoring."
+        packages:
+          - { code_system: "NDC", package_code: "00056017270", raw_code: "0056-0172-70", package_description: "100 TABLET in 1 BOTTLE" }
+
+  - rxcui: "197704"
+    canonical_name: "fluconazole 150 mg Oral Tablet"
+    dosage_form: "Oral Tablet"
+    route: "ORAL"
+    is_combination: false
+    ingredients:
+      - { substance_unii: "8VZV102JFY", numerator_value: "150", numerator_ucum: "mg", denominator_value: "1", denominator_ucum: "1" }
+    products:
+      - country_code: "US"
+        brand_name: "Diflucan"
+        is_generic: false
+        manufacturer_name: "Pfizer"
+        regulatory_agency: "FDA"
+        marketing_status: "active"
+        approval_number: "NDA019949"
+        packages:
+          - { code_system: "NDC", package_code: "00049350079", raw_code: "0049-3500-79", package_description: "1 TABLET in 1 BLISTER PACK" }
+
+  - rxcui: "314076"
+    canonical_name: "lisinopril 10 mg Oral Tablet"
+    dosage_form: "Oral Tablet"
+    route: "ORAL"
+    is_combination: false
+    ingredients:
+      - { substance_unii: "E7199S1YWR", numerator_value: "10", numerator_ucum: "mg", denominator_value: "1", denominator_ucum: "1" }
+    products:
+      - country_code: "US"
+        brand_name: "Zestril"
+        is_generic: false
+        manufacturer_name: "Almatica"
+        regulatory_agency: "FDA"
+        marketing_status: "active"
+        approval_number: "NDA019777"
+        monograph_sections:
+          boxed_warning: "FETAL TOXICITY: When pregnancy is detected, discontinue lisinopril as soon as possible. Drugs acting directly on the renin-angiotensin system can cause injury and death to the developing fetus."
+        packages:
+          - { code_system: "NDC", package_code: "52427043790", raw_code: "52427-437-90", package_description: "90 TABLET in 1 BOTTLE" }
+
+  - rxcui: "310798"
+    canonical_name: "hydrochlorothiazide 25 mg Oral Tablet"
+    dosage_form: "Oral Tablet"
+    route: "ORAL"
+    is_combination: false
+    ingredients:
+      - { substance_unii: "0J48LPH2TH", numerator_value: "25", numerator_ucum: "mg", denominator_value: "1", denominator_ucum: "1" }
+    products:
+      - country_code: "US"
+        brand_name: "Microzide"
+        is_generic: true
+        manufacturer_name: "Teva"
+        regulatory_agency: "FDA"
+        marketing_status: "active"
+        packages:
+          - { code_system: "NDC", package_code: "00172208960", raw_code: "0172-2089-60", package_description: "100 TABLET in 1 BOTTLE" }
+
+  - rxcui: "197806"
+    canonical_name: "ibuprofen 400 mg Oral Tablet"
+    dosage_form: "Oral Tablet"
+    route: "ORAL"
+    is_combination: false
+    ingredients:
+      - { substance_unii: "WK2XYI10QM", numerator_value: "400", numerator_ucum: "mg", denominator_value: "1", denominator_ucum: "1" }
+    products:
+      - country_code: "US"
+        brand_name: "Motrin"
+        is_generic: false
+        manufacturer_name: "Johnson & Johnson"
+        regulatory_agency: "FDA"
+        marketing_status: "active"
+        packages:
+          - { code_system: "NDC", package_code: "50580044901", raw_code: "50580-449-01", package_description: "100 TABLET in 1 BOTTLE" }
+
+  - rxcui: "855635"
+    canonical_name: "diclofenac sodium 10 mg/g Topical Gel"
+    dosage_form: "Topical Gel"
+    route: "TOPICAL"
+    is_combination: false
+    ingredients:
+      - { substance_unii: "144O8QL0L1", numerator_value: "10", numerator_ucum: "mg", denominator_value: "1", denominator_ucum: "g" }
+    products:
+      - country_code: "US"
+        brand_name: "Voltaren"
+        is_generic: false
+        manufacturer_name: "Haleon"
+        regulatory_agency: "FDA"
+        marketing_status: "active"
+        packages:
+          - { code_system: "NDC", package_code: "00067810202", raw_code: "0067-8102-02", package_description: "100 g in 1 TUBE" }
+
+  - rxcui: "1807513"
+    canonical_name: "vancomycin 1000 mg Intravenous Injection"
+    dosage_form: "Injectable Solution"
+    route: "INTRAVENOUS"
+    is_combination: false
+    ingredients:
+      - { substance_unii: "6Q205EH1VU", numerator_value: "1000", numerator_ucum: "mg", denominator_value: "1", denominator_ucum: "1" }
+    products:
+      - country_code: "US"
+        brand_name: "Vancomycin IV"
+        is_generic: true
+        manufacturer_name: "Hospira"
+        regulatory_agency: "FDA"
+        marketing_status: "active"
+        packages:
+          - { code_system: "NDC", package_code: "00409433201", raw_code: "0409-4332-01", package_description: "1 VIAL" }
+
+  - rxcui: "309114"
+    canonical_name: "cephalexin 500 mg Oral Capsule"
+    dosage_form: "Oral Capsule"
+    route: "ORAL"
+    is_combination: false
+    ingredients:
+      - { substance_unii: "OBN7UDS42Y", numerator_value: "500", numerator_ucum: "mg", denominator_value: "1", denominator_ucum: "1" }
+    products:
+      - country_code: "US"
+        brand_name: "Keflex"
+        is_generic: false
+        manufacturer_name: "Pragma"
+        regulatory_agency: "FDA"
+        marketing_status: "active"
+        packages:
+          - { code_system: "NDC", package_code: "59630011210", raw_code: "59630-112-10", package_description: "100 CAPSULE in 1 BOTTLE" }
+
+  - rxcui: "1665093"
+    canonical_name: "cefazolin 1000 mg Intravenous Injection"
+    dosage_form: "Injectable Solution"
+    route: "INTRAVENOUS"
+    is_combination: false
+    ingredients:
+      - { substance_unii: "IHS69L0Y4T", numerator_value: "1000", numerator_ucum: "mg", denominator_value: "1", denominator_ucum: "1" }
+    products:
+      - country_code: "US"
+        brand_name: "Ancef"
+        is_generic: true
+        manufacturer_name: "Baxter"
+        regulatory_agency: "FDA"
+        marketing_status: "active"
+        packages:
+          - { code_system: "NDC", package_code: "00338350541", raw_code: "0338-3505-41", package_description: "1 BAG" }
+
+  - rxcui: "309362"
+    canonical_name: "clopidogrel 75 mg Oral Tablet"
+    dosage_form: "Oral Tablet"
+    route: "ORAL"
+    is_combination: false
+    ingredients:
+      - { substance_unii: "A74586SNO7", numerator_value: "75", numerator_ucum: "mg", denominator_value: "1", denominator_ucum: "1" }
+    products:
+      - country_code: "US"
+        brand_name: "Plavix"
+        is_generic: false
+        manufacturer_name: "Sanofi"
+        regulatory_agency: "FDA"
+        marketing_status: "active"
+        approval_number: "NDA020839"
+        monograph_sections:
+          boxed_warning: "DIMINISHED ANTIPLATELET EFFECT IN PATIENTS WITH TWO LOSS-OF-FUNCTION ALLELES OF THE CYP2C19 GENE."
+        packages:
+          - { code_system: "NDC", package_code: "63653117101", raw_code: "63653-1171-1", package_description: "90 TABLET in 1 BOTTLE" }
+
+  - rxcui: "198051"
+    canonical_name: "omeprazole 20 mg Delayed Release Oral Capsule"
+    dosage_form: "Delayed Release Oral Capsule"
+    route: "ORAL"
+    is_combination: false
+    ingredients:
+      - { substance_unii: "KG60484QX9", numerator_value: "20", numerator_ucum: "mg", denominator_value: "1", denominator_ucum: "1" }
+    products:
+      - country_code: "US"
+        brand_name: "Prilosec"
+        is_generic: false
+        manufacturer_name: "AstraZeneca"
+        regulatory_agency: "FDA"
+        marketing_status: "active"
+        packages:
+          - { code_system: "NDC", package_code: "00186502031", raw_code: "0186-5020-31", package_description: "30 CAPSULE in 1 BOTTLE" }

@@ -1,0 +1,518 @@
+package etl
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/Khatchi/rxguard/internal/domain/terminology"
+	"github.com/Khatchi/rxguard/internal/infra/postgres/sqlcgen"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/shopspring/decimal"
+	"gopkg.in/yaml.v3"
+)
+
+type SeedFile struct {
+	SchemaVersion string            `yaml:"schema_version"`
+	DatasetTag    string            `yaml:"dataset_tag"`
+	Sources       []SeedSource      `yaml:"sources"`
+	PharmClasses  []SeedPharmClass  `yaml:"pharm_classes"`
+	Substances    []SeedSubstance   `yaml:"substances"`
+	ClinicalDrugs []SeedClinicalDrug `yaml:"clinical_drugs"`
+}
+
+type SeedSource struct {
+	SourceID    string `yaml:"source_id"`
+	Name        string `yaml:"name"`
+	Authority   string `yaml:"authority"`
+	LicenseType string `yaml:"license_type"`
+	HomepageURL string `yaml:"homepage_url"`
+}
+
+type SeedPharmClass struct {
+	System string `yaml:"system"`
+	Code   string `yaml:"code"`
+	Name   string `yaml:"name"`
+}
+
+type SeedSubstance struct {
+	UNII             string         `yaml:"unii"`
+	CASNumber        string         `yaml:"cas_number"`
+	INNName          string         `yaml:"inn_name"`
+	DisplayName      string         `yaml:"display_name"`
+	SubstanceType    string         `yaml:"substance_type"`
+	ParentMoietyUNII string         `yaml:"parent_moiety_unii"`
+	MolecularFormula string         `yaml:"molecular_formula"`
+	MolecularWeight  string         `yaml:"molecular_weight"`
+	Classes          []string       `yaml:"classes"`
+	PKProfile        map[string]any `yaml:"pk_profile"`
+	ClinicalFlags    map[string]any `yaml:"clinical_flags"`
+}
+
+type SeedClinicalDrug struct {
+	RxCUI         string            `yaml:"rxcui"`
+	CanonicalName string            `yaml:"canonical_name"`
+	DosageForm    string            `yaml:"dosage_form"`
+	Route         string            `yaml:"route"`
+	IsCombination bool              `yaml:"is_combination"`
+	Ingredients   []SeedIngredient  `yaml:"ingredients"`
+	Products      []SeedProduct     `yaml:"products"`
+}
+
+type SeedIngredient struct {
+	SubstanceUNII       string `yaml:"substance_unii"`
+	BasisOfStrengthUNII string `yaml:"basis_of_strength_unii"`
+	NumeratorValue      string `yaml:"numerator_value"`
+	NumeratorUCUM       string `yaml:"numerator_ucum"`
+	DenominatorValue    string `yaml:"denominator_value"`
+	DenominatorUCUM     string `yaml:"denominator_ucum"`
+}
+
+type SeedProduct struct {
+	CountryCode       string            `yaml:"country_code"`
+	BrandName         string            `yaml:"brand_name"`
+	IsGeneric         bool              `yaml:"is_generic"`
+	ManufacturerName  string            `yaml:"manufacturer_name"`
+	RegulatoryAgency  string            `yaml:"regulatory_agency"`
+	MarketingStatus   string            `yaml:"marketing_status"`
+	ApprovalNumber    string            `yaml:"approval_number"`
+	MonographSections map[string]string `yaml:"monograph_sections"`
+	Packages          []SeedPackage     `yaml:"packages"`
+}
+
+type SeedPackage struct {
+	CodeSystem         string `yaml:"code_system"`
+	PackageCode        string `yaml:"package_code"`
+	RawCode            string `yaml:"raw_code"`
+	PackageDescription string `yaml:"package_description"`
+}
+
+type DDIRuleFile struct {
+	SchemaVersion string        `yaml:"schema_version"`
+	Rules         []SeedDDIRule `yaml:"rules"`
+}
+
+type SeedDDIRule struct {
+	RuleID            string           `yaml:"rule_id"`
+	RuleKind          string           `yaml:"rule_kind"`
+	Severity          string           `yaml:"severity"`
+	EvidenceLevel     string           `yaml:"evidence_level"`
+	MechanismCategory string           `yaml:"mechanism_category"`
+	Directionality    string           `yaml:"directionality"`
+	MatchSpec         map[string]any   `yaml:"match_spec"`
+	ClinicalEffects   string           `yaml:"clinical_effects"`
+	Management        string           `yaml:"management"`
+	Citations         []map[string]any `yaml:"citations"`
+}
+
+type SeedOptions struct {
+	SeedPath     string
+	DDIRulesPath string
+	VersionID    string
+	Publish      bool
+}
+
+type SeedSummary struct {
+	VersionID        string
+	SubstancesCount  int
+	DrugsCount       int
+	ProductsCount    int
+	DDIRulesCount    int
+	Published        bool
+}
+
+// RunSeed ingests the curated clinical seed + YAML DDI rules into a new immutable dataset snapshot
+// and optionally activates it atomically inside a single PostgreSQL transaction.
+func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSummary, error) {
+	rawSeed, err := os.ReadFile(opts.SeedPath)
+	if err != nil {
+		return nil, fmt.Errorf("read seed file %s: %w", opts.SeedPath, err)
+	}
+	var seed SeedFile
+	if err := yaml.Unmarshal(rawSeed, &seed); err != nil {
+		return nil, fmt.Errorf("parse seed yaml: %w", err)
+	}
+
+	rawRules, err := os.ReadFile(opts.DDIRulesPath)
+	if err != nil {
+		return nil, fmt.Errorf("read ddi rules %s: %w", opts.DDIRulesPath, err)
+	}
+	var ddiRules DDIRuleFile
+	if err := yaml.Unmarshal(rawRules, &ddiRules); err != nil {
+		return nil, fmt.Errorf("parse ddi rules yaml: %w", err)
+	}
+
+	versionID := opts.VersionID
+	if versionID == "" {
+		versionID = fmt.Sprintf("%s-%s", time.Now().UTC().Format("2006.01.02-150405"), seed.DatasetTag)
+	}
+
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	q := sqlcgen.New(tx)
+
+	// 1. Upsert provenance sources
+	for _, s := range seed.Sources {
+		if err := q.UpsertProvenanceSource(ctx, sqlcgen.UpsertProvenanceSourceParams{
+			SourceID:    s.SourceID,
+			Name:        s.Name,
+			Authority:   s.Authority,
+			LicenseType: s.LicenseType,
+			HomepageUrl: s.HomepageURL,
+		}); err != nil {
+			return nil, fmt.Errorf("upsert provenance source %s: %w", s.SourceID, err)
+		}
+	}
+
+	manifestBytes, err := json.Marshal(map[string]any{
+		"seed_tag":        seed.DatasetTag,
+		"substances":      len(seed.Substances),
+		"clinical_drugs":  len(seed.ClinicalDrugs),
+		"ddi_rules":       len(ddiRules.Rules),
+		"loaded_at_utc":   time.Now().UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal manifest: %w", err)
+	}
+
+	if _, err := q.CreateDatasetVersion(ctx, sqlcgen.CreateDatasetVersionParams{
+		VersionID: versionID,
+		Status:    "staging",
+		Manifest:  manifestBytes,
+	}); err != nil {
+		return nil, fmt.Errorf("create dataset version %s: %w", versionID, err)
+	}
+
+	// 2. Insert pharmacologic/structural classes
+	classKeyToID := make(map[string]uuid.UUID, len(seed.PharmClasses))
+	for _, pc := range seed.PharmClasses {
+		cid := deterministicUUID(versionID, "class", pc.System+":"+pc.Code)
+		if err := q.InsertPharmClass(ctx, sqlcgen.InsertPharmClassParams{
+			ClassID:          cid,
+			DatasetVersionID: versionID,
+			System:           pc.System,
+			Code:             pc.Code,
+			Name:             pc.Name,
+		}); err != nil {
+			return nil, fmt.Errorf("insert pharm class %s:%s: %w", pc.System, pc.Code, err)
+		}
+		classKeyToID[pc.System+":"+pc.Code] = cid
+	}
+
+	// 3. Insert substances (moieties first so parent_moiety_id FK resolves cleanly)
+	uniiToID := make(map[string]uuid.UUID, len(seed.Substances))
+	for _, pass := range []bool{true, false} {
+		for _, sub := range seed.Substances {
+			isMoiety := sub.ParentMoietyUNII == ""
+			if isMoiety != pass {
+				continue
+			}
+
+			sid := deterministicUUID(versionID, "substance", sub.UNII)
+			var parentID uuid.NullUUID
+			if sub.ParentMoietyUNII != "" {
+				pid, ok := uniiToID[sub.ParentMoietyUNII]
+				if !ok {
+					return nil, fmt.Errorf("parent moiety UNII %s not found for %s", sub.ParentMoietyUNII, sub.UNII)
+				}
+				parentID = uuid.NullUUID{UUID: pid, Valid: true}
+			}
+
+			var mw decimal.NullDecimal
+			if sub.MolecularWeight != "" {
+				d, err := decimal.NewFromString(sub.MolecularWeight)
+				if err != nil {
+					return nil, fmt.Errorf("invalid molecular_weight for %s: %w", sub.UNII, err)
+				}
+				mw = decimal.NullDecimal{Decimal: d, Valid: true}
+			}
+
+			pkJSON, _ := json.Marshal(nonNilMap(sub.PKProfile))
+			flagsJSON, _ := json.Marshal(nonNilMap(sub.ClinicalFlags))
+			provJSON, _ := json.Marshal(map[string]any{"source": "CURATED_RULES", "reference": "RXNORM/OPENFDA"})
+
+			if err := q.InsertSubstance(ctx, sqlcgen.InsertSubstanceParams{
+				SubstanceID:      sid,
+				DatasetVersionID: versionID,
+				Unii:             toPgText(sub.UNII),
+				CasNumber:        toPgText(sub.CASNumber),
+				InnName:          sub.INNName,
+				DisplayName:      sub.DisplayName,
+				SubstanceType:    sub.SubstanceType,
+				ParentMoietyID:   parentID,
+				MolecularFormula: toPgText(sub.MolecularFormula),
+				MolecularWeight:  mw,
+				PkProfile:        pkJSON,
+				ClinicalFlags:    flagsJSON,
+				Provenance:       provJSON,
+			}); err != nil {
+				return nil, fmt.Errorf("insert substance %s: %w", sub.INNName, err)
+			}
+
+			uniiToID[sub.UNII] = sid
+
+			// Register UNII in external_codes crosswalk
+			if err := q.InsertExternalCode(ctx, sqlcgen.InsertExternalCodeParams{
+				DatasetVersionID: versionID,
+				CodeSystem:       "UNII",
+				CodeValue:        sub.UNII,
+				EntityType:       "substance",
+				EntityID:         sid,
+				IsPrimary:        true,
+			}); err != nil {
+				return nil, fmt.Errorf("insert UNII crosswalk %s: %w", sub.UNII, err)
+			}
+
+			// Link pharmacologic & R1 side-chain classes
+			for _, clsKey := range sub.Classes {
+				cid, ok := classKeyToID[clsKey]
+				if !ok {
+					return nil, fmt.Errorf("unknown pharm class %s on substance %s", clsKey, sub.INNName)
+				}
+				if err := q.LinkSubstanceClass(ctx, sqlcgen.LinkSubstanceClassParams{
+					SubstanceID: sid,
+					ClassID:     cid,
+				}); err != nil {
+					return nil, fmt.Errorf("link class %s to %s: %w", clsKey, sub.INNName, err)
+				}
+				if strings.HasPrefix(clsKey, "WHO_ATC:") {
+					atcCode := strings.TrimPrefix(clsKey, "WHO_ATC:")
+					if err := q.InsertExternalCode(ctx, sqlcgen.InsertExternalCodeParams{
+						DatasetVersionID: versionID,
+						CodeSystem:       "ATC",
+						CodeValue:        atcCode,
+						EntityType:       "substance",
+						EntityID:         sid,
+						IsPrimary:        false,
+					}); err != nil {
+						return nil, fmt.Errorf("insert ATC crosswalk %s: %w", atcCode, err)
+					}
+				}
+			}
+		}
+	}
+
+	// 4. Insert clinical drugs, M:N ingredients, marketed products & packages
+	productsCount := 0
+	for _, cd := range seed.ClinicalDrugs {
+		cdID := deterministicUUID(versionID, "clinical_drug", cd.RxCUI)
+		provJSON, _ := json.Marshal(map[string]any{"source": "RXNORM", "rxcui": cd.RxCUI})
+
+		if err := q.InsertClinicalDrug(ctx, sqlcgen.InsertClinicalDrugParams{
+			ClinicalDrugID:   cdID,
+			DatasetVersionID: versionID,
+			Rxcui:            toPgText(cd.RxCUI),
+			CanonicalName:    cd.CanonicalName,
+			DosageForm:       cd.DosageForm,
+			Route:            strings.ToUpper(cd.Route),
+			IsCombination:    cd.IsCombination,
+			Provenance:       provJSON,
+		}); err != nil {
+			return nil, fmt.Errorf("insert clinical drug %s: %w", cd.CanonicalName, err)
+		}
+
+		if err := q.InsertExternalCode(ctx, sqlcgen.InsertExternalCodeParams{
+			DatasetVersionID: versionID,
+			CodeSystem:       "RXNORM",
+			CodeValue:        cd.RxCUI,
+			EntityType:       "clinical_drug",
+			EntityID:         cdID,
+			IsPrimary:        true,
+		}); err != nil {
+			return nil, fmt.Errorf("insert RXNORM crosswalk %s: %w", cd.RxCUI, err)
+		}
+
+		for _, ing := range cd.Ingredients {
+			sid, ok := uniiToID[ing.SubstanceUNII]
+			if !ok {
+				return nil, fmt.Errorf("ingredient UNII %s not found for drug %s", ing.SubstanceUNII, cd.CanonicalName)
+			}
+			var bosID uuid.NullUUID
+			if ing.BasisOfStrengthUNII != "" {
+				bid, ok := uniiToID[ing.BasisOfStrengthUNII]
+				if !ok {
+					return nil, fmt.Errorf("basis_of_strength UNII %s not found", ing.BasisOfStrengthUNII)
+				}
+				bosID = uuid.NullUUID{UUID: bid, Valid: true}
+			}
+			numVal, err := decimal.NewFromString(ing.NumeratorValue)
+			if err != nil {
+				return nil, fmt.Errorf("invalid numerator_value %s: %w", ing.NumeratorValue, err)
+			}
+			denVal := decimal.NewFromInt(1)
+			if ing.DenominatorValue != "" {
+				denVal, err = decimal.NewFromString(ing.DenominatorValue)
+				if err != nil {
+					return nil, fmt.Errorf("invalid denominator_value %s: %w", ing.DenominatorValue, err)
+				}
+			}
+			denUCUM := ing.DenominatorUCUM
+			if denUCUM == "" {
+				denUCUM = "1"
+			}
+
+			if err := q.InsertClinicalDrugIngredient(ctx, sqlcgen.InsertClinicalDrugIngredientParams{
+				ClinicalDrugID:             cdID,
+				SubstanceID:                sid,
+				BasisOfStrengthSubstanceID: bosID,
+				NumeratorValue:             numVal,
+				NumeratorUcum:              ing.NumeratorUCUM,
+				DenominatorValue:           denVal,
+				DenominatorUcum:            denUCUM,
+			}); err != nil {
+				return nil, fmt.Errorf("insert ingredient for %s: %w", cd.CanonicalName, err)
+			}
+		}
+
+		for _, p := range cd.Products {
+			pid := deterministicUUID(versionID, "product", cd.RxCUI+":"+p.CountryCode+":"+p.BrandName)
+			monographJSON, _ := json.Marshal(nonNilStringMap(p.MonographSections))
+			pProvJSON, _ := json.Marshal(map[string]any{"source": "OPENFDA_NDC", "agency": p.RegulatoryAgency})
+
+			if err := q.InsertProduct(ctx, sqlcgen.InsertProductParams{
+				ProductID:         pid,
+				DatasetVersionID:  versionID,
+				ClinicalDrugID:    cdID,
+				CountryCode:       strings.ToUpper(p.CountryCode),
+				BrandName:         p.BrandName,
+				IsGeneric:         p.IsGeneric,
+				ManufacturerName:  toPgText(p.ManufacturerName),
+				RegulatoryAgency:  p.RegulatoryAgency,
+				MarketingStatus:   p.MarketingStatus,
+				ApprovalNumber:    toPgText(p.ApprovalNumber),
+				ImprintData:       []byte("{}"),
+				MonographSections: monographJSON,
+				Provenance:        pProvJSON,
+			}); err != nil {
+				return nil, fmt.Errorf("insert product %s: %w", p.BrandName, err)
+			}
+			productsCount++
+
+			for _, pkg := range p.Packages {
+				normCode := pkg.PackageCode
+				if pkg.CodeSystem == "NDC" && pkg.RawCode != "" {
+					if normalized, err := terminology.NormalizeNDC(pkg.RawCode); err == nil {
+						normCode = normalized
+					}
+				}
+				pkgID := deterministicUUID(versionID, "package", pkg.CodeSystem+":"+normCode)
+				if err := q.InsertProductPackage(ctx, sqlcgen.InsertProductPackageParams{
+					PackageID:          pkgID,
+					ProductID:          pid,
+					CodeSystem:         pkg.CodeSystem,
+					PackageCode:        normCode,
+					RawCode:            pkg.RawCode,
+					PackageDescription: toPgText(pkg.PackageDescription),
+				}); err != nil {
+					return nil, fmt.Errorf("insert package %s: %w", normCode, err)
+				}
+				// Crosswalk NDC -> clinical_drug AND product for direct CDS & terminology resolution
+				if err := q.InsertExternalCode(ctx, sqlcgen.InsertExternalCodeParams{
+					DatasetVersionID: versionID,
+					CodeSystem:       pkg.CodeSystem,
+					CodeValue:        normCode,
+					EntityType:       "clinical_drug",
+					EntityID:         cdID,
+					IsPrimary:        true,
+				}); err != nil {
+					return nil, fmt.Errorf("insert package crosswalk %s: %w", normCode, err)
+				}
+				if err := q.InsertExternalCode(ctx, sqlcgen.InsertExternalCodeParams{
+					DatasetVersionID: versionID,
+					CodeSystem:       pkg.CodeSystem,
+					CodeValue:        normCode,
+					EntityType:       "product",
+					EntityID:         pid,
+					IsPrimary:        false,
+				}); err != nil {
+					return nil, fmt.Errorf("insert product crosswalk %s: %w", normCode, err)
+				}
+			}
+		}
+	}
+
+	// 5. Insert curated YAML DDI rules
+	for _, r := range ddiRules.Rules {
+		matchJSON, err := json.Marshal(r.MatchSpec)
+		if err != nil {
+			return nil, fmt.Errorf("marshal match_spec for %s: %w", r.RuleID, err)
+		}
+		citJSON, err := json.Marshal(r.Citations)
+		if err != nil {
+			return nil, fmt.Errorf("marshal citations for %s: %w", r.RuleID, err)
+		}
+		if err := q.InsertInteractionRule(ctx, sqlcgen.InsertInteractionRuleParams{
+			RuleID:            r.RuleID,
+			DatasetVersionID:  versionID,
+			RuleKind:          r.RuleKind,
+			Severity:          r.Severity,
+			EvidenceLevel:     r.EvidenceLevel,
+			MechanismCategory: r.MechanismCategory,
+			Directionality:    r.Directionality,
+			MatchSpec:         matchJSON,
+			ClinicalEffects:   strings.TrimSpace(r.ClinicalEffects),
+			Management:        strings.TrimSpace(r.Management),
+			Citations:         citJSON,
+		}); err != nil {
+			return nil, fmt.Errorf("insert interaction rule %s: %w", r.RuleID, err)
+		}
+	}
+
+	// 6. Atomic snapshot publish (if requested)
+	if opts.Publish {
+		if err := q.ArchiveActiveDatasetVersions(ctx); err != nil {
+			return nil, fmt.Errorf("archive previous active version: %w", err)
+		}
+		if _, err := q.ActivateDatasetVersion(ctx, versionID); err != nil {
+			return nil, fmt.Errorf("activate dataset version %s: %w", versionID, err)
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit seed tx: %w", err)
+	}
+
+	return &SeedSummary{
+		VersionID:       versionID,
+		SubstancesCount: len(seed.Substances),
+		DrugsCount:      len(seed.ClinicalDrugs),
+		ProductsCount:   productsCount,
+		DDIRulesCount:   len(ddiRules.Rules),
+		Published:       opts.Publish,
+	}, nil
+}
+
+func deterministicUUID(version, kind, key string) uuid.UUID {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(version+"|"+kind+"|"+key))
+}
+
+func toPgText(s string) pgtype.Text {
+	if s == "" {
+		return pgtype.Text{}
+	}
+	return pgtype.Text{String: s, Valid: true}
+}
+
+func nonNilMap(m map[string]any) map[string]any {
+	if m == nil {
+		return map[string]any{}
+	}
+	return m
+}
+
+func nonNilStringMap(m map[string]string) map[string]string {
+	if m == nil {
+		return map[string]string{}
+	}
+	return m
+}

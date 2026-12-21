@@ -1,0 +1,79 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/Khatchi/rxguard/internal/etl"
+	"github.com/Khatchi/rxguard/internal/infra/postgres"
+)
+
+func main() {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	slog.SetDefault(logger)
+
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: etl <migrate|seed> [flags]")
+		os.Exit(1)
+	}
+
+	dbURL := os.Getenv("DATABASE_URL")
+	if dbURL == "" {
+		fmt.Fprintln(os.Stderr, "DATABASE_URL is required")
+		os.Exit(1)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	pool, err := postgres.NewPool(ctx, dbURL)
+	if err != nil {
+		logger.Error("database connection failed", "error", err)
+		os.Exit(1)
+	}
+	defer pool.Close()
+
+	switch os.Args[1] {
+	case "migrate":
+		if err := postgres.RunMigrations(ctx, pool); err != nil {
+			logger.Error("migration failed", "error", err)
+			os.Exit(1)
+		}
+		logger.Info("migrations applied successfully")
+
+	case "seed":
+		fs := flag.NewFlagSet("seed", flag.ExitOnError)
+		seedPath := fs.String("seed-file", "data/seed/clinical_seed.yaml", "path to clinical seed YAML")
+		ddiPath := fs.String("ddi-file", "data/clinical_rules/ddi/high_priority.yaml", "path to DDI rules YAML")
+		versionID := fs.String("version", "", "optional explicit dataset version ID")
+		publish := fs.Bool("publish", true, "atomically promote dataset version to active")
+		_ = fs.Parse(os.Args[2:])
+
+		summary, err := etl.RunSeed(ctx, pool, etl.SeedOptions{
+			SeedPath:     *seedPath,
+			DDIRulesPath: *ddiPath,
+			VersionID:    *versionID,
+			Publish:      *publish,
+		})
+		if err != nil {
+			logger.Error("seed failed", "error", err)
+			os.Exit(1)
+		}
+		logger.Info("seed completed",
+			"dataset_version", summary.VersionID,
+			"substances", summary.SubstancesCount,
+			"clinical_drugs", summary.DrugsCount,
+			"products", summary.ProductsCount,
+			"ddi_rules", summary.DDIRulesCount,
+			"published", summary.Published,
+		)
+
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q (expected migrate or seed)\n", os.Args[1])
+		os.Exit(1)
+	}
+}
