@@ -1,0 +1,223 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Khatchi/rxguard/internal/app"
+	"github.com/Khatchi/rxguard/internal/domain/cds/metrics"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/google/uuid"
+)
+
+type ReadinessChecker interface {
+	Ping(ctx context.Context) error
+}
+
+type Server struct {
+	svc       *app.Service
+	logger    *slog.Logger
+	readiness []ReadinessChecker
+}
+
+func NewRouter(svc *app.Service, logger *slog.Logger, checkers ...ReadinessChecker) http.Handler {
+	s := &Server{
+		svc:       svc,
+		logger:    logger,
+		readiness: checkers,
+	}
+
+	r := chi.NewRouter()
+	r.Use(middleware.RequestID)
+	r.Use(middleware.RealIP)
+	r.Use(middleware.Recoverer)
+	r.Use(middleware.Timeout(30 * time.Second))
+	r.Use(PHISafeLogger(logger))
+
+	// Operational probes (unauthenticated)
+	r.Get("/healthz", s.handleHealthz)
+	r.Get("/readyz", s.handleReadyz)
+
+	r.Route("/v1", func(r chi.Router) {
+		r.Get("/datasets/current", s.handleGetCurrentDataset)
+		r.Post("/codes/resolve", s.handleResolveCodes)
+
+		r.Get("/drugs/search", s.handleSearchDrugs)
+		r.Get("/drugs/{id}", s.handleGetDrug)
+		r.Get("/substances/{id}", s.handleGetSubstance)
+
+		r.Route("/cds", func(r chi.Router) {
+			r.Post("/metrics/calculate", s.handleCalculateMetrics)
+			r.Post("/interactions/check", s.handleCheckInteractions)
+		})
+	})
+
+	return r
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, "", map[string]any{
+		"status":  "ok",
+		"service": "rxguard-api",
+	})
+}
+
+func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+
+	for _, c := range s.readiness {
+		if err := c.Ping(ctx); err != nil {
+			writeProblem(w, r, http.StatusServiceUnavailable, "dependency-unavailable", "Service Not Ready", "One or more backing dependencies failed health check.")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, "", map[string]any{"status": "ready"})
+}
+
+func (s *Server) handleGetCurrentDataset(w http.ResponseWriter, r *http.Request) {
+	info, err := s.svc.GetActiveDataset(r.Context())
+	if err != nil {
+		s.handleServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, info.VersionID, info)
+}
+
+func (s *Server) handleSearchDrugs(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	offset, _ := strconv.Atoi(q.Get("offset"))
+
+	res, err := s.svc.SearchDrugs(r.Context(), app.SearchParams{
+		Query:       q.Get("q"),
+		Route:       q.Get("route"),
+		CountryCode: q.Get("country"),
+		ATCPrefix:   q.Get("atc"),
+		Limit:       int32(limit),
+		Offset:      int32(offset),
+	})
+	if err != nil {
+		s.handleServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res.DatasetVersion, res)
+}
+
+func (s *Server) handleGetDrug(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeProblem(w, r, http.StatusBadRequest, "invalid-uuid", "Invalid Drug ID", "The path parameter 'id' must be a valid UUID.")
+		return
+	}
+
+	includes := parseIncludes(r.URL.Query().Get("include"))
+	incIng := len(includes) == 0 || includes["ingredients"]
+	incProd := includes["products"] || includes["all"]
+	country := r.URL.Query().Get("country")
+
+	detail, err := s.svc.GetDrugByID(r.Context(), id, incIng, incProd, country)
+	if err != nil {
+		s.handleServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, detail.DatasetVersion, detail)
+}
+
+func (s *Server) handleGetSubstance(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeProblem(w, r, http.StatusBadRequest, "invalid-uuid", "Invalid Substance ID", "The path parameter 'id' must be a valid UUID.")
+		return
+	}
+	detail, err := s.svc.GetSubstanceByID(r.Context(), id)
+	if err != nil {
+		s.handleServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, detail.DatasetVersion, detail)
+}
+
+func (s *Server) handleResolveCodes(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MB cap
+	var req struct {
+		Codes []app.CodeInput `json:"codes"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeProblem(w, r, http.StatusBadRequest, "malformed-json", "Invalid Request Body", "Unable to parse JSON payload.")
+		return
+	}
+	res, err := s.svc.ResolveCodes(r.Context(), req.Codes)
+	if err != nil {
+		s.handleServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res.DatasetVersion, res)
+}
+
+func (s *Server) handleCalculateMetrics(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	var in metrics.PatientInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeProblem(w, r, http.StatusBadRequest, "malformed-json", "Invalid Request Body", "Unable to parse clinical parameters.")
+		return
+	}
+	out, err := metrics.Calculate(in)
+	if err != nil {
+		writeProblem(w, r, http.StatusUnprocessableEntity, "invalid-clinical-parameter", "Invalid Clinical Parameter", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, "", map[string]any{
+		"patient_metrics": out,
+		"disclaimer":      app.ClinicalDisclaimer,
+	})
+}
+
+func (s *Server) handleCheckInteractions(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var req struct {
+		Medications []app.CodeInput `json:"medications"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeProblem(w, r, http.StatusBadRequest, "malformed-json", "Invalid Request Body", "Unable to parse JSON payload.")
+		return
+	}
+	res, err := s.svc.CheckInteractions(r.Context(), req.Medications)
+	if err != nil {
+		s.handleServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res.DatasetVersion, res)
+}
+
+func (s *Server) handleServiceError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, app.ErrNotFound):
+		writeProblem(w, r, http.StatusNotFound, "not-found", "Resource Not Found", "The requested clinical resource does not exist in the active dataset.")
+	case errors.Is(err, app.ErrInvalidInput):
+		writeProblem(w, r, http.StatusUnprocessableEntity, "invalid-input", "Validation Failed", err.Error())
+	case errors.Is(err, app.ErrNoActiveDataset):
+		writeProblem(w, r, http.StatusServiceUnavailable, "dataset-not-published", "No Active Dataset", "No clinical dataset snapshot is currently active.")
+	default:
+		s.logger.Error("internal_error", "request_id", middleware.GetReqID(r.Context()), "error", err)
+		writeProblem(w, r, http.StatusInternalServerError, "internal-error", "Internal Server Error", "An unexpected error occurred.")
+	}
+}
+
+func parseIncludes(raw string) map[string]bool {
+	out := map[string]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		p := strings.ToLower(strings.TrimSpace(part))
+		if p != "" {
+			out[p] = true
+		}
+	}
+	return out
+}
