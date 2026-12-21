@@ -168,3 +168,34 @@ func TestAuthBeforeRateLimit_AndTierEnforcement(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeStrictJSON_RejectsUnknownFieldsAndTrailingData(t *testing.T) {
+	type payload struct {
+		WeightKg string `json:"weight_kg"`
+	}
+
+	tests := []struct {
+		name    string
+		body    string
+		wantErr bool
+	}{
+		{name: "valid single object", body: `{"weight_kg":"70.5"}`, wantErr: false},
+		{name: "unknown typo field rejected", body: `{"weight":"70.5"}`, wantErr: true},
+		{name: "trailing JSON object rejected", body: `{"weight_kg":"70.5"}{"extra":1}`, wantErr: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/test", strings.NewReader(tc.body))
+			rec := httptest.NewRecorder()
+			var dst payload
+			err := decodeStrictJSON(rec, req, 1024, &dst)
+			if tc.wantErr && err == nil {
+				t.Fatalf("expected error for body %s, got nil", tc.body)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("unexpected error for body %s: %v", tc.body, err)
+			}
+		})
+	}
+}

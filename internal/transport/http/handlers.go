@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -166,12 +165,11 @@ func (s *Server) handleGetSubstance(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleResolveCodes(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MB cap
 	var req struct {
 		Codes []app.CodeInput `json:"codes"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeProblem(w, r, http.StatusBadRequest, "malformed-json", "Invalid Request Body", "Unable to parse JSON payload.")
+	if err := decodeStrictJSON(w, r, 1<<20, &req); err != nil {
+		writeProblem(w, r, http.StatusBadRequest, "malformed-json", "Invalid Request Body", err.Error())
 		return
 	}
 	res, err := s.svc.ResolveCodes(r.Context(), req.Codes)
@@ -183,10 +181,9 @@ func (s *Server) handleResolveCodes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCalculateMetrics(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	var in metrics.PatientInput
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		writeProblem(w, r, http.StatusBadRequest, "malformed-json", "Invalid Request Body", "Unable to parse clinical parameters.")
+	if err := decodeStrictJSON(w, r, 64<<10, &in); err != nil {
+		writeProblem(w, r, http.StatusBadRequest, "malformed-json", "Invalid Request Body", err.Error())
 		return
 	}
 	out, err := metrics.Calculate(in)
@@ -201,12 +198,11 @@ func (s *Server) handleCalculateMetrics(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleCheckInteractions(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var req struct {
 		Medications []app.CodeInput `json:"medications"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeProblem(w, r, http.StatusBadRequest, "malformed-json", "Invalid Request Body", "Unable to parse JSON payload.")
+	if err := decodeStrictJSON(w, r, 1<<20, &req); err != nil {
+		writeProblem(w, r, http.StatusBadRequest, "malformed-json", "Invalid Request Body", err.Error())
 		return
 	}
 	res, err := s.svc.CheckInteractions(r.Context(), req.Medications)
@@ -233,7 +229,7 @@ func (s *Server) handleServiceError(w http.ResponseWriter, r *http.Request, err 
 
 func parseIncludes(raw string) map[string]bool {
 	out := map[string]bool{}
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		p := strings.ToLower(strings.TrimSpace(part))
 		if p != "" {
 			out[p] = true

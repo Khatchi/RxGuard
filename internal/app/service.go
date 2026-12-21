@@ -37,15 +37,11 @@ type Service struct {
 	cache Cache
 }
 
-func NewService(pool *pgxpool.Pool, cache ...Cache) *Service {
-	var c Cache
-	if len(cache) > 0 {
-		c = cache[0]
-	}
+func NewService(pool *pgxpool.Pool, cache Cache) *Service {
 	return &Service{
 		pool:  pool,
 		q:     sqlcgen.New(pool),
-		cache: c,
+		cache: cache,
 	}
 }
 
