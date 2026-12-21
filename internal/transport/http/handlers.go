@@ -27,11 +27,19 @@ type Server struct {
 	readiness []ReadinessChecker
 }
 
-func NewRouter(svc *app.Service, logger *slog.Logger, checkers ...ReadinessChecker) http.Handler {
+type RouterOptions struct {
+	Readiness     []ReadinessChecker
+	KeyStore      KeyLookup
+	RateLimiter   Limiter
+	RateLimitCfg  RateLimitConfig
+	DisableAuth   bool
+}
+
+func NewRouter(svc *app.Service, logger *slog.Logger, opts RouterOptions) http.Handler {
 	s := &Server{
 		svc:       svc,
 		logger:    logger,
-		readiness: checkers,
+		readiness: opts.Readiness,
 	}
 
 	r := chi.NewRouter()
@@ -41,11 +49,23 @@ func NewRouter(svc *app.Service, logger *slog.Logger, checkers ...ReadinessCheck
 	r.Use(middleware.Timeout(30 * time.Second))
 	r.Use(PHISafeLogger(logger))
 
-	// Operational probes (unauthenticated)
+	// Operational probes (unauthenticated & exempt from rate limits)
 	r.Get("/healthz", s.handleHealthz)
 	r.Get("/readyz", s.handleReadyz)
 
 	r.Route("/v1", func(r chi.Router) {
+		// Security invariant: Auth MUST execute BEFORE RateLimit so tier quotas apply accurately.
+		if !opts.DisableAuth && opts.KeyStore != nil {
+			r.Use(APIKeyAuth(opts.KeyStore, logger))
+		}
+		if opts.RateLimiter != nil {
+			cfg := opts.RateLimitCfg
+			if len(cfg.Limits) == 0 {
+				cfg = DefaultRateLimitConfig()
+			}
+			r.Use(RateLimit(opts.RateLimiter, cfg, logger))
+		}
+
 		r.Get("/datasets/current", s.handleGetCurrentDataset)
 		r.Post("/codes/resolve", s.handleResolveCodes)
 
@@ -88,7 +108,7 @@ func (s *Server) handleGetCurrentDataset(w http.ResponseWriter, r *http.Request)
 		s.handleServiceError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, info.VersionID, info)
+	writeCacheableJSON(w, r, http.StatusOK, info.VersionID, info)
 }
 
 func (s *Server) handleSearchDrugs(w http.ResponseWriter, r *http.Request) {
@@ -108,7 +128,7 @@ func (s *Server) handleSearchDrugs(w http.ResponseWriter, r *http.Request) {
 		s.handleServiceError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, res.DatasetVersion, res)
+	writeCacheableJSON(w, r, http.StatusOK, res.DatasetVersion, res)
 }
 
 func (s *Server) handleGetDrug(w http.ResponseWriter, r *http.Request) {
@@ -128,7 +148,7 @@ func (s *Server) handleGetDrug(w http.ResponseWriter, r *http.Request) {
 		s.handleServiceError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, detail.DatasetVersion, detail)
+	writeCacheableJSON(w, r, http.StatusOK, detail.DatasetVersion, detail)
 }
 
 func (s *Server) handleGetSubstance(w http.ResponseWriter, r *http.Request) {
@@ -142,7 +162,7 @@ func (s *Server) handleGetSubstance(w http.ResponseWriter, r *http.Request) {
 		s.handleServiceError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, detail.DatasetVersion, detail)
+	writeCacheableJSON(w, r, http.StatusOK, detail.DatasetVersion, detail)
 }
 
 func (s *Server) handleResolveCodes(w http.ResponseWriter, r *http.Request) {

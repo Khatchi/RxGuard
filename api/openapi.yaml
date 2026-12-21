@@ -12,16 +12,21 @@ info:
 servers:
   - url: http://localhost:8080
     description: Local development server
+security:
+  - ApiKeyAuth: []
+  - BearerAuth: []
 paths:
   /healthz:
     get:
-      summary: Liveness probe
+      summary: Liveness probe (unauthenticated)
+      security: []
       responses:
         "200":
           description: Service is alive
   /readyz:
     get:
-      summary: Readiness probe (PostgreSQL + Redis)
+      summary: Readiness probe (PostgreSQL + Redis, unauthenticated)
+      security: []
       responses:
         "200":
           description: Backing dependencies are ready
@@ -30,9 +35,23 @@ paths:
   /v1/datasets/current:
     get:
       summary: Get active immutable clinical dataset snapshot metadata & provenance sources
+      parameters:
+        - { name: If-None-Match, in: header, schema: { type: string } }
       responses:
         "200":
           description: Active dataset version & source manifest
+          headers:
+            ETag: { schema: { type: string } }
+            X-Dataset-Version: { schema: { type: string } }
+            X-RateLimit-Limit: { schema: { type: integer } }
+            X-RateLimit-Remaining: { schema: { type: integer } }
+            X-RateLimit-Reset: { schema: { type: integer } }
+        "304":
+          description: Not Modified (ETag matched)
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
   /v1/codes/resolve:
     post:
       summary: Resolve up to 100 medication/substance codes (RXNORM, NDC, UNII, ATC, DIN)
@@ -119,6 +138,16 @@ paths:
         "422":
           $ref: "#/components/responses/ProblemDetails"
 components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: SHA-256 hashed API key (format rxg_live_<8hex>_<32hex>)
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: Same API key passed via Authorization Bearer header
   schemas:
     CodeInput:
       type: object
@@ -141,6 +170,20 @@ components:
   responses:
     ProblemDetails:
       description: RFC 9457 Problem Details error response
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Unauthorized:
+      description: Missing, invalid, or revoked API key
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    RateLimited:
+      description: Tier rate limit exceeded
+      headers:
+        Retry-After: { schema: { type: integer } }
       content:
         application/problem+json:
           schema:

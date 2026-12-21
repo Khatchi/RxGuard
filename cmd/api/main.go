@@ -7,11 +7,15 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/Khatchi/rxguard/internal/app"
+	"github.com/Khatchi/rxguard/internal/domain/auth"
 	"github.com/Khatchi/rxguard/internal/infra/postgres"
+	redisinfra "github.com/Khatchi/rxguard/internal/infra/redis"
 	httpapi "github.com/Khatchi/rxguard/internal/transport/http"
 	"github.com/redis/go-redis/v9"
 )
@@ -33,6 +37,7 @@ func main() {
 		os.Exit(1)
 	}
 	redisURL := getEnv("REDIS_URL", "redis://localhost:6380/0")
+	disableAuth := strings.EqualFold(getEnv("AUTH_DISABLED", "false"), "true")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -45,19 +50,44 @@ func main() {
 	defer pool.Close()
 
 	checkers := []httpapi.ReadinessChecker{pool}
+	var cache app.Cache
+	var limiter httpapi.Limiter
 
 	if opt, err := redis.ParseURL(redisURL); err == nil {
 		rdb := redis.NewClient(opt)
 		defer rdb.Close()
 		if err := rdb.Ping(ctx).Err(); err != nil {
-			logger.Warn("redis unavailable at startup; continuing with degraded cache", "error", err)
+			logger.Warn("redis unavailable at startup; continuing without cache/ratelimit", "error", err)
 		} else {
 			checkers = append(checkers, redisPinger{client: rdb})
+			cache = redisinfra.NewCache(rdb)
+			limiter = redisinfra.NewRateLimiter(rdb)
 		}
 	}
 
-	svc := app.NewService(pool)
-	router := httpapi.NewRouter(svc, logger, checkers...)
+	rlCfg := httpapi.DefaultRateLimitConfig()
+	if v := getEnvInt("RATE_LIMIT_FREE", 0); v > 0 {
+		rlCfg.Limits[auth.TierFree] = v
+	}
+	if v := getEnvInt("RATE_LIMIT_DEVELOPER", 0); v > 0 {
+		rlCfg.Limits[auth.TierDeveloper] = v
+	}
+	if v := getEnvInt("RATE_LIMIT_ENTERPRISE", 0); v > 0 {
+		rlCfg.Limits[auth.TierEnterprise] = v
+	}
+	if secs := getEnvInt("RATE_LIMIT_WINDOW_SECONDS", 0); secs > 0 {
+		rlCfg.Window = time.Duration(secs) * time.Second
+	}
+
+	svc := app.NewService(pool, cache)
+	keyStore := httpapi.NewPostgresKeyStore(pool)
+	router := httpapi.NewRouter(svc, logger, httpapi.RouterOptions{
+		Readiness:    checkers,
+		KeyStore:     keyStore,
+		RateLimiter:  limiter,
+		RateLimitCfg: rlCfg,
+		DisableAuth:  disableAuth,
+	})
 
 	srv := &http.Server{
 		Addr:              ":" + port,
@@ -69,7 +99,7 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("rxguard-api listening", "addr", srv.Addr)
+		logger.Info("rxguard-api listening", "addr", srv.Addr, "auth_enabled", !disableAuth)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("http server failed", "error", err)
 			os.Exit(1)
@@ -95,4 +125,16 @@ func getEnv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func getEnvInt(key string, fallback int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return fallback
+	}
+	return n
 }

@@ -26,15 +26,26 @@ var (
 
 const ClinicalDisclaimer = "Informational clinical decision support only; verify against current prescribing information and licensed clinical judgment."
 
-type Service struct {
-	pool *pgxpool.Pool
-	q    *sqlcgen.Queries
+type Cache interface {
+	Get(ctx context.Context, key string) ([]byte, bool, error)
+	Set(ctx context.Context, key string, data []byte, ttl time.Duration) error
 }
 
-func NewService(pool *pgxpool.Pool) *Service {
+type Service struct {
+	pool  *pgxpool.Pool
+	q     *sqlcgen.Queries
+	cache Cache
+}
+
+func NewService(pool *pgxpool.Pool, cache ...Cache) *Service {
+	var c Cache
+	if len(cache) > 0 {
+		c = cache[0]
+	}
 	return &Service{
-		pool: pool,
-		q:    sqlcgen.New(pool),
+		pool:  pool,
+		q:     sqlcgen.New(pool),
+		cache: c,
 	}
 }
 
@@ -177,6 +188,17 @@ func (s *Service) GetDrugByID(ctx context.Context, id uuid.UUID, includeIngredie
 		return nil, err
 	}
 
+	normCountry := strings.ToUpper(strings.TrimSpace(countryCode))
+	cacheKey := fmt.Sprintf("rxguard:v:%s:drug:%s:ing:%t:prod:%t:cc:%s", ver, id.String(), includeIngredients, includeProducts, normCountry)
+	if s.cache != nil {
+		if raw, ok, err := s.cache.Get(ctx, cacheKey); err == nil && ok {
+			var cached DrugDetail
+			if err := json.Unmarshal(raw, &cached); err == nil {
+				return &cached, nil
+			}
+		}
+	}
+
 	row, err := s.q.GetClinicalDrugByID(ctx, sqlcgen.GetClinicalDrugByIDParams{
 		ClinicalDrugID:   id,
 		DatasetVersionID: ver,
@@ -225,7 +247,7 @@ func (s *Service) GetDrugByID(ctx context.Context, id uuid.UUID, includeIngredie
 		prods, err := s.q.GetProductsByClinicalDrug(ctx, sqlcgen.GetProductsByClinicalDrugParams{
 			ClinicalDrugID:   id,
 			DatasetVersionID: ver,
-			CountryCode:      toPgText(strings.ToUpper(countryCode)),
+			CountryCode:      toPgText(normCountry),
 		})
 		if err != nil {
 			return nil, fmt.Errorf("get products: %w", err)
@@ -248,6 +270,12 @@ func (s *Service) GetDrugByID(ctx context.Context, id uuid.UUID, includeIngredie
 				MonographSections: json.RawMessage(p.MonographSections),
 				Packages:          pkgs,
 			})
+		}
+	}
+
+	if s.cache != nil {
+		if b, err := json.Marshal(out); err == nil {
+			_ = s.cache.Set(ctx, cacheKey, b, 15*time.Minute)
 		}
 	}
 
@@ -276,6 +304,17 @@ func (s *Service) GetSubstanceByID(ctx context.Context, id uuid.UUID) (*Substanc
 	if err != nil {
 		return nil, err
 	}
+
+	cacheKey := fmt.Sprintf("rxguard:v:%s:substance:%s", ver, id.String())
+	if s.cache != nil {
+		if raw, ok, err := s.cache.Get(ctx, cacheKey); err == nil && ok {
+			var cached SubstanceDetail
+			if err := json.Unmarshal(raw, &cached); err == nil {
+				return &cached, nil
+			}
+		}
+	}
+
 	row, err := s.q.GetSubstanceByID(ctx, sqlcgen.GetSubstanceByIDParams{
 		SubstanceID:      id,
 		DatasetVersionID: ver,
@@ -320,6 +359,12 @@ func (s *Service) GetSubstanceByID(ctx context.Context, id uuid.UUID) (*Substanc
 		mw := row.MolecularWeight.Decimal
 		out.MolecularWeight = &mw
 	}
+	if s.cache != nil {
+		if b, err := json.Marshal(out); err == nil {
+			_ = s.cache.Set(ctx, cacheKey, b, 15*time.Minute)
+		}
+	}
+
 	return out, nil
 }
 

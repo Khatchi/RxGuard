@@ -8,16 +8,18 @@ import (
 	"os"
 	"time"
 
+	"github.com/Khatchi/rxguard/internal/domain/auth"
 	"github.com/Khatchi/rxguard/internal/etl"
 	"github.com/Khatchi/rxguard/internal/infra/postgres"
+	"github.com/Khatchi/rxguard/internal/infra/postgres/sqlcgen"
 )
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
 
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: etl <migrate|seed> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: etl <migrate|seed|create-key> [flags]")
 		os.Exit(1)
 	}
 
@@ -72,8 +74,43 @@ func main() {
 			"published", summary.Published,
 		)
 
+	case "create-key":
+		fs := flag.NewFlagSet("create-key", flag.ExitOnError)
+		owner := fs.String("owner", "local-dev", "owner label for the API key")
+		tierRaw := fs.String("tier", "developer", "rate-limit tier (free|developer|enterprise)")
+		_ = fs.Parse(os.Args[2:])
+
+		tier, err := auth.ParseTier(*tierRaw)
+		if err != nil {
+			logger.Error("invalid tier", "error", err)
+			os.Exit(1)
+		}
+		gk, err := auth.GenerateKey()
+		if err != nil {
+			logger.Error("generate key failed", "error", err)
+			os.Exit(1)
+		}
+		q := sqlcgen.New(pool)
+		if err := q.InsertAPIKey(ctx, sqlcgen.InsertAPIKeyParams{
+			KeyID:     gk.KeyID,
+			KeyPrefix: gk.KeyPrefix,
+			KeyHash:   gk.Hash,
+			OwnerName: *owner,
+			Tier:      string(tier),
+		}); err != nil {
+			logger.Error("insert api key failed", "error", err)
+			os.Exit(1)
+		}
+		logger.Info("api key created (store plaintext securely; shown once)",
+			"key_id", gk.KeyID.String(),
+			"key_prefix", gk.KeyPrefix,
+			"owner", *owner,
+			"tier", string(tier),
+		)
+		fmt.Println(gk.Plaintext)
+
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command %q (expected migrate or seed)\n", os.Args[1])
+		fmt.Fprintf(os.Stderr, "unknown command %q (expected migrate, seed, or create-key)\n", os.Args[1])
 		os.Exit(1)
 	}
 }
