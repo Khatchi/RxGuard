@@ -1,0 +1,32 @@
+DATABASE_URL ?= postgres://rxguard:rxguard_dev@localhost:5439/rxguard?sslmode=disable
+REDIS_URL ?= redis://localhost:6380/0
+
+.PHONY: up down sqlc migrate seed run-api test test-clinical vet
+
+up:
+	docker compose -f deployments/docker-compose.yml up -d
+
+down:
+	docker compose -f deployments/docker-compose.yml down
+
+sqlc:
+	sqlc generate
+
+migrate:
+	DATABASE_URL="$(DATABASE_URL)" go run ./cmd/etl migrate
+
+seed:
+	DATABASE_URL="$(DATABASE_URL)" go run ./cmd/etl seed --publish
+
+run-api:
+	DATABASE_URL="$(DATABASE_URL)" REDIS_URL="$(REDIS_URL)" go run ./cmd/api
+
+test:
+	go test -race -v ./...
+
+test-clinical:
+	go test -race -v ./internal/domain/cds/...
+
+vet:
+	go vet ./...
+	sqlc vet

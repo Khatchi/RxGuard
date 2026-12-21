@@ -1,0 +1,24 @@
+# Binaries & build artifacts
+bin/
+dist/
+*.exe
+*.out
+coverage.out
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Raw bulk clinical datasets (downloaded on demand by cmd/etl; never commit)
+data/raw/
+*.rrf
+*.RRF
+*.zip
+*.tar.gz
+
+# Local editor / OS files
+.DS_Store
+.idea/
+.vscode/
+*.swp
