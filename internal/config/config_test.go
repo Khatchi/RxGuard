@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-const testDBURL = "postgres://rxguard:rxguard_dev@localhost:5439/rxguard?sslmode=disable"
+const testDBURL = "postgres://localhost:5439/rxguard?sslmode=disable"
 
 func clearConfigEnv(t *testing.T) {
 	t.Helper()
@@ -54,7 +54,7 @@ func TestLoadAPI_Defaults(t *testing.T) {
 
 func TestLoadAPI_Overrides(t *testing.T) {
 	clearConfigEnv(t)
-	t.Setenv("DATABASE_URL", "postgresql://user:pass@db.internal:5432/rxguard")
+	t.Setenv("DATABASE_URL", "postgresql://db.internal:5432/rxguard")
 	t.Setenv("PORT", "9090")
 	t.Setenv("ENV", "staging")
 	t.Setenv("LOG_LEVEL", "debug")
