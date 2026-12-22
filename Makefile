@@ -1,3 +1,8 @@
+ifneq (,$(wildcard .env))
+include .env
+export PORT LOG_LEVEL ENV DATABASE_URL REDIS_URL AUTH_DISABLED RATE_LIMIT_FREE RATE_LIMIT_DEVELOPER RATE_LIMIT_ENTERPRISE RATE_LIMIT_WINDOW_SECONDS OPENFDA_API_KEY
+endif
+
 DATABASE_URL ?= postgres://rxguard:rxguard_dev@localhost:5439/rxguard?sslmode=disable
 REDIS_URL ?= redis://localhost:6380/0
 

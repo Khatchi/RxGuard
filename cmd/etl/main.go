@@ -10,6 +10,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/Khatchi/rxguard/internal/config"
 	"github.com/Khatchi/rxguard/internal/domain/auth"
 	"github.com/Khatchi/rxguard/internal/etl"
 	"github.com/Khatchi/rxguard/internal/etl/sources"
@@ -53,9 +54,9 @@ func run(logger *slog.Logger, args []string) error {
 		return enc.Encode(rec)
 	}
 
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		return errors.New("DATABASE_URL is required")
+	dbURL, err := config.LoadDatabaseURL()
+	if err != nil {
+		return err
 	}
 
 	pool, err := postgres.NewPool(ctx, dbURL)

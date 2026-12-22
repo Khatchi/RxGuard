@@ -8,12 +8,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/Khatchi/rxguard/internal/app"
+	"github.com/Khatchi/rxguard/internal/config"
 	"github.com/Khatchi/rxguard/internal/domain/auth"
 	"github.com/Khatchi/rxguard/internal/infra/observability"
 	"github.com/Khatchi/rxguard/internal/infra/postgres"
@@ -29,28 +28,28 @@ func (p redisPinger) Ping(ctx context.Context) error {
 }
 
 func main() {
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	slog.SetDefault(logger)
+	bootstrapLogger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	slog.SetDefault(bootstrapLogger)
 
-	if err := run(logger); err != nil {
-		logger.Error("rxguard-api exited with error", "error", err)
+	if err := run(); err != nil {
+		slog.Default().Error("rxguard-api exited with error", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(logger *slog.Logger) error {
-	port := getEnv("PORT", "8080")
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		return errors.New("DATABASE_URL is required")
+func run() error {
+	cfg, err := config.LoadAPI()
+	if err != nil {
+		return fmt.Errorf("configuration error: %w", err)
 	}
-	redisURL := getEnv("REDIS_URL", "redis://localhost:6380/0")
-	disableAuth := strings.EqualFold(getEnv("AUTH_DISABLED", "false"), "true")
+
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	slog.SetDefault(logger)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	pool, err := postgres.NewPool(ctx, dbURL)
+	pool, err := postgres.NewPool(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return fmt.Errorf("postgres connection failed: %w", err)
 	}
@@ -60,7 +59,7 @@ func run(logger *slog.Logger) error {
 	var cache app.Cache
 	var limiter httpapi.Limiter
 
-	if opt, err := redis.ParseURL(redisURL); err == nil {
+	if opt, err := redis.ParseURL(cfg.RedisURL); err == nil {
 		rdb := redis.NewClient(opt)
 		defer func() { _ = rdb.Close() }()
 		if err := rdb.Ping(ctx).Err(); err != nil {
@@ -72,18 +71,13 @@ func run(logger *slog.Logger) error {
 		}
 	}
 
-	rlCfg := httpapi.DefaultRateLimitConfig()
-	if v := getEnvInt("RATE_LIMIT_FREE", 0); v > 0 {
-		rlCfg.Limits[auth.TierFree] = v
-	}
-	if v := getEnvInt("RATE_LIMIT_DEVELOPER", 0); v > 0 {
-		rlCfg.Limits[auth.TierDeveloper] = v
-	}
-	if v := getEnvInt("RATE_LIMIT_ENTERPRISE", 0); v > 0 {
-		rlCfg.Limits[auth.TierEnterprise] = v
-	}
-	if secs := getEnvInt("RATE_LIMIT_WINDOW_SECONDS", 0); secs > 0 {
-		rlCfg.Window = time.Duration(secs) * time.Second
+	rlCfg := httpapi.RateLimitConfig{
+		Limits: map[auth.Tier]int{
+			auth.TierFree:       cfg.RateLimitFree,
+			auth.TierDeveloper:  cfg.RateLimitDeveloper,
+			auth.TierEnterprise: cfg.RateLimitEnterprise,
+		},
+		Window: cfg.RateLimitWindow,
 	}
 
 	shutdownTracing := observability.InitTracing()
@@ -103,11 +97,11 @@ func run(logger *slog.Logger) error {
 		RateLimitCfg:  rlCfg,
 		Metrics:       promMetrics,
 		EnableTracing: true,
-		DisableAuth:   disableAuth,
+		DisableAuth:   cfg.AuthDisabled,
 	})
 
 	srv := &http.Server{
-		Addr:              ":" + port,
+		Addr:              cfg.Addr(),
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -117,7 +111,7 @@ func run(logger *slog.Logger) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("rxguard-api listening", "addr", srv.Addr, "auth_enabled", !disableAuth)
+		logger.Info("rxguard-api listening", "addr", srv.Addr, "env", cfg.Env, "auth_enabled", !cfg.AuthDisabled)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -140,23 +134,4 @@ func run(logger *slog.Logger) error {
 	}
 	logger.Info("rxguard-api exited cleanly")
 	return nil
-}
-
-func getEnv(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
-}
-
-func getEnvInt(key string, fallback int) int {
-	raw := strings.TrimSpace(os.Getenv(key))
-	if raw == "" {
-		return fallback
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil {
-		return fallback
-	}
-	return n
 }
