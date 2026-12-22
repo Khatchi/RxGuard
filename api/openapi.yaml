@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: RxGuard — Drug Knowledge & Clinical Decision Support (CDS) API
-  version: 0.2.0
+  version: 0.3.0
   description: >
     Stateless, PHI-free Drug Knowledge and Clinical Decision Support (CDS) API built on
     ISO IDMP / RxNorm canonical modeling, UCUM standardized units, and transparent Clinical Rules-as-Code.
@@ -189,9 +189,35 @@ paths:
           description: Allergy alerts (negligible R1 findings returned as severity=info unless filtered)
         "422":
           $ref: "#/components/responses/ProblemDetails"
+  /v1/cds/pgx/check:
+    post:
+      summary: Evaluate CPIC Level A pharmacogenomics gene-drug pairs (supports PM/IM/UM/PF/DF shorthand)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [medications, genotypes]
+              properties:
+                medications:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items: { $ref: "#/components/schemas/MedicationInput" }
+                genotypes:
+                  type: array
+                  minItems: 1
+                  maxItems: 25
+                  items: { $ref: "#/components/schemas/GenotypeInput" }
+      responses:
+        "200":
+          description: Prioritized CPIC PGx alerts with clinical implications, recommendations, and citations
+        "422":
+          $ref: "#/components/responses/ProblemDetails"
   /v1/cds/regimen-review:
     post:
-      summary: Unified stateless Medication Regimen Review (metrics + DDI + dosing + allergy)
+      summary: Unified stateless Medication Regimen Review (metrics + DDI + dosing + allergy + CPIC PGx)
       requestBody:
         required: true
         content:
@@ -209,6 +235,10 @@ paths:
                   type: array
                   maxItems: 50
                   items: { $ref: "#/components/schemas/AllergyInput" }
+                genotypes:
+                  type: array
+                  maxItems: 25
+                  items: { $ref: "#/components/schemas/GenotypeInput" }
                 patient: { $ref: "#/components/schemas/PatientInput" }
                 min_risk_level:
                   type: string
@@ -219,6 +249,23 @@ paths:
           description: Unified prioritized clinical summary, alerts, unmapped_inputs, and disclaimer
         "422":
           $ref: "#/components/responses/ProblemDetails"
+  /fhir/r4/MedicationKnowledge/{id}:
+    get:
+      summary: Read-only HL7 FHIR R4 MedicationKnowledge projection (application/fhir+json, ETag supported)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: country, in: query, schema: { type: string, example: "CA" } }
+        - { name: If-None-Match, in: header, schema: { type: string } }
+      responses:
+        "200":
+          description: FHIR R4 MedicationKnowledge resource
+          content:
+            application/fhir+json:
+              schema: { type: object }
+        "304":
+          description: Not Modified (ETag matched)
+        "404":
+          description: FHIR R4 OperationOutcome
 components:
   securitySchemes:
     ApiKeyAuth:
@@ -270,6 +317,12 @@ components:
         weight_kg: { type: string }
         height_cm: { type: string }
         serum_creatinine_mg_dl: { type: string }
+    GenotypeInput:
+      type: object
+      required: [gene, phenotype]
+      properties:
+        gene: { type: string, example: "CYP2C19" }
+        phenotype: { type: string, example: "Poor Metabolizer" }
     ProblemDetails:
       type: object
       properties:

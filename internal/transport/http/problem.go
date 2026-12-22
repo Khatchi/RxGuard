@@ -36,6 +36,10 @@ func writeJSON(w http.ResponseWriter, status int, datasetVersion string, payload
 // writeCacheableJSON serializes JSON once, attaches a deterministic weak ETag scoped by
 // dataset_version, and responds with 304 Not Modified when If-None-Match matches.
 func writeCacheableJSON(w http.ResponseWriter, r *http.Request, status int, datasetVersion string, payload any) {
+	writeCacheableTypedJSON(w, r, status, "application/json; charset=utf-8", datasetVersion, payload)
+}
+
+func writeCacheableTypedJSON(w http.ResponseWriter, r *http.Request, status int, contentType, datasetVersion string, payload any) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		writeProblem(w, r, http.StatusInternalServerError, "encode-error", "Internal Server Error", "Failed to serialize response.")
@@ -56,7 +60,7 @@ func writeCacheableJSON(w http.ResponseWriter, r *http.Request, status int, data
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
 }
