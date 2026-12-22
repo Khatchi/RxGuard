@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/Khatchi/rxguard/internal/domain/auth"
 	"github.com/Khatchi/rxguard/internal/etl"
+	"github.com/Khatchi/rxguard/internal/etl/sources"
 	"github.com/Khatchi/rxguard/internal/infra/postgres"
 	"github.com/Khatchi/rxguard/internal/infra/postgres/sqlcgen"
 )
@@ -19,8 +21,29 @@ func main() {
 	slog.SetDefault(logger)
 
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: etl <migrate|seed|verify|create-key> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: etl <migrate|seed|verify|create-key|fetch-dpd> [flags]")
 		os.Exit(1)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	// fetch-dpd queries Health Canada's open REST API without requiring a local database connection.
+	if os.Args[1] == "fetch-dpd" {
+		fs := flag.NewFlagSet("fetch-dpd", flag.ExitOnError)
+		din := fs.String("din", "02238682", "8-digit Health Canada DIN to fetch")
+		_ = fs.Parse(os.Args[2:])
+
+		client := sources.NewDPDClient("", nil)
+		rec, err := client.FetchByDIN(ctx, *din)
+		if err != nil {
+			logger.Error("fetch-dpd failed", "din", *din, "error", err)
+			os.Exit(1)
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(rec)
+		return
 	}
 
 	dbURL := os.Getenv("DATABASE_URL")
@@ -28,9 +51,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, "DATABASE_URL is required")
 		os.Exit(1)
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
 
 	pool, err := postgres.NewPool(ctx, dbURL)
 	if err != nil {
@@ -53,6 +73,8 @@ func main() {
 		ddiPath := fs.String("ddi-file", "data/clinical_rules/ddi/high_priority.yaml", "path to DDI rules YAML")
 		dosingPath := fs.String("dosing-file", "data/clinical_rules/dosing/renal_and_high_alert.yaml", "path to dosing rules YAML")
 		allergyPath := fs.String("allergy-file", "data/clinical_rules/allergy/beta_lactam_r1.yaml", "path to allergy rules YAML")
+		pgxPath := fs.String("pgx-file", "data/clinical_rules/pgx/cpic_level_a.yaml", "path to CPIC PGx rules YAML")
+		canadaPath := fs.String("canada-file", "data/seed/health_canada_dpd.yaml", "path to Health Canada DPD seed YAML")
 		versionID := fs.String("version", "", "optional explicit dataset version ID")
 		verify := fs.Bool("verify", true, "run Clinical Verification Gate before publishing")
 		publish := fs.Bool("publish", true, "atomically promote dataset version to active")
@@ -63,6 +85,8 @@ func main() {
 			DDIRulesPath:     *ddiPath,
 			DosingRulesPath:  *dosingPath,
 			AllergyRulesPath: *allergyPath,
+			PGxRulesPath:     *pgxPath,
+			CanadaDPDPath:    *canadaPath,
 			VersionID:        *versionID,
 			Verify:           *verify,
 			Publish:          *publish,
@@ -79,6 +103,7 @@ func main() {
 			"ddi_rules", summary.DDIRulesCount,
 			"dosing_rules", summary.DosingRulesCount,
 			"allergy_rules", summary.AllergyRuleCount,
+			"pgx_rules", summary.PGxRulesCount,
 			"verified_checks", summary.VerifiedChecks,
 			"published", summary.Published,
 		)

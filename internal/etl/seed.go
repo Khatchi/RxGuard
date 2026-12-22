@@ -142,11 +142,47 @@ type SeedAllergyRule struct {
 	Citations         []map[string]any `yaml:"citations"`
 }
 
+type PGxRuleFile struct {
+	SchemaVersion string        `yaml:"schema_version"`
+	Rules         []SeedPGxRule `yaml:"rules"`
+}
+
+type SeedPGxRule struct {
+	RuleID         string           `yaml:"rule_id"`
+	Gene           string           `yaml:"gene"`
+	Phenotype      string           `yaml:"phenotype"`
+	SubstanceUNII  string           `yaml:"substance_unii"`
+	CPICLevel      string           `yaml:"cpic_level"`
+	Implications   string           `yaml:"implications"`
+	Recommendation string           `yaml:"recommendation"`
+	Citations      []map[string]any `yaml:"citations"`
+}
+
+type CanadaDPDFile struct {
+	SchemaVersion string              `yaml:"schema_version"`
+	Source        SeedSource          `yaml:"source"`
+	Products      []SeedCanadaProduct `yaml:"products"`
+}
+
+type SeedCanadaProduct struct {
+	RxCUI            string        `yaml:"rxcui"`
+	CountryCode      string        `yaml:"country_code"`
+	BrandName        string        `yaml:"brand_name"`
+	IsGeneric        bool          `yaml:"is_generic"`
+	ManufacturerName string        `yaml:"manufacturer_name"`
+	RegulatoryAgency string        `yaml:"regulatory_agency"`
+	MarketingStatus  string        `yaml:"marketing_status"`
+	ApprovalNumber   string        `yaml:"approval_number"`
+	Packages         []SeedPackage `yaml:"packages"`
+}
+
 type SeedOptions struct {
 	SeedPath         string
 	DDIRulesPath     string
 	DosingRulesPath  string
 	AllergyRulesPath string
+	PGxRulesPath     string
+	CanadaDPDPath    string
 	VersionID        string
 	Verify           bool
 	Publish          bool
@@ -160,6 +196,7 @@ type SeedSummary struct {
 	DDIRulesCount    int
 	DosingRulesCount int
 	AllergyRuleCount int
+	PGxRulesCount    int
 	VerifiedChecks   int
 	Published        bool
 }
@@ -207,6 +244,28 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 		}
 	}
 
+	var pgxRules PGxRuleFile
+	if opts.PGxRulesPath != "" {
+		rawPGx, err := os.ReadFile(opts.PGxRulesPath)
+		if err != nil {
+			return nil, fmt.Errorf("read pgx rules %s: %w", opts.PGxRulesPath, err)
+		}
+		if err := yaml.Unmarshal(rawPGx, &pgxRules); err != nil {
+			return nil, fmt.Errorf("parse pgx rules yaml: %w", err)
+		}
+	}
+
+	var canadaDPD CanadaDPDFile
+	if opts.CanadaDPDPath != "" {
+		rawCA, err := os.ReadFile(opts.CanadaDPDPath)
+		if err != nil {
+			return nil, fmt.Errorf("read canada dpd seed %s: %w", opts.CanadaDPDPath, err)
+		}
+		if err := yaml.Unmarshal(rawCA, &canadaDPD); err != nil {
+			return nil, fmt.Errorf("parse canada dpd yaml: %w", err)
+		}
+	}
+
 	versionID := opts.VersionID
 	if versionID == "" {
 		versionID = fmt.Sprintf("%s-%s", time.Now().UTC().Format("2006.01.02-150405"), seed.DatasetTag)
@@ -221,7 +280,11 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 	q := sqlcgen.New(tx)
 
 	// 1. Upsert provenance sources
-	for _, s := range seed.Sources {
+	sources := append([]SeedSource{}, seed.Sources...)
+	if canadaDPD.Source.SourceID != "" {
+		sources = append(sources, canadaDPD.Source)
+	}
+	for _, s := range sources {
 		if err := q.UpsertProvenanceSource(ctx, sqlcgen.UpsertProvenanceSourceParams{
 			SourceID:    s.SourceID,
 			Name:        s.Name,
@@ -234,13 +297,15 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 	}
 
 	manifestBytes, err := json.Marshal(map[string]any{
-		"seed_tag":       seed.DatasetTag,
-		"substances":     len(seed.Substances),
-		"clinical_drugs": len(seed.ClinicalDrugs),
-		"ddi_rules":      len(ddiRules.Rules),
-		"dosing_rules":   len(dosingRules.Rules),
-		"allergy_rules":  len(allergyRules.Rules),
-		"loaded_at_utc":  time.Now().UTC().Format(time.RFC3339),
+		"seed_tag":        seed.DatasetTag,
+		"substances":      len(seed.Substances),
+		"clinical_drugs":  len(seed.ClinicalDrugs),
+		"canada_products": len(canadaDPD.Products),
+		"ddi_rules":       len(ddiRules.Rules),
+		"dosing_rules":    len(dosingRules.Rules),
+		"allergy_rules":   len(allergyRules.Rules),
+		"pgx_rules":       len(pgxRules.Rules),
+		"loaded_at_utc":   time.Now().UTC().Format(time.RFC3339),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("marshal manifest: %w", err)
@@ -365,8 +430,10 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 
 	// 4. Insert clinical drugs, M:N ingredients, marketed products & packages
 	productsCount := 0
+	rxcuiToID := make(map[string]uuid.UUID, len(seed.ClinicalDrugs))
 	for _, cd := range seed.ClinicalDrugs {
 		cdID := deterministicUUID(versionID, "clinical_drug", cd.RxCUI)
+		rxcuiToID[cd.RxCUI] = cdID
 		provJSON, _ := json.Marshal(map[string]any{"source": "RXNORM", "rxcui": cd.RxCUI})
 
 		if err := q.InsertClinicalDrug(ctx, sqlcgen.InsertClinicalDrugParams{
@@ -502,6 +569,69 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 		}
 	}
 
+	// 4b. Multi-region proof: link Health Canada DPD (DIN) marketed products onto canonical clinical_drugs
+	for _, cp := range canadaDPD.Products {
+		cdID, ok := rxcuiToID[cp.RxCUI]
+		if !ok {
+			return nil, fmt.Errorf("canada product %s references unknown rxcui %s", cp.BrandName, cp.RxCUI)
+		}
+		pid := deterministicUUID(versionID, "product", cp.RxCUI+":"+cp.CountryCode+":"+cp.ApprovalNumber)
+		provJSON, _ := json.Marshal(map[string]any{"source": "HEALTH_CANADA_DPD", "din": cp.ApprovalNumber})
+
+		if err := q.InsertProduct(ctx, sqlcgen.InsertProductParams{
+			ProductID:         pid,
+			DatasetVersionID:  versionID,
+			ClinicalDrugID:    cdID,
+			CountryCode:       strings.ToUpper(cp.CountryCode),
+			BrandName:         cp.BrandName,
+			IsGeneric:         cp.IsGeneric,
+			ManufacturerName:  toPgText(cp.ManufacturerName),
+			RegulatoryAgency:  cp.RegulatoryAgency,
+			MarketingStatus:   cp.MarketingStatus,
+			ApprovalNumber:    toPgText(cp.ApprovalNumber),
+			ImprintData:       []byte("{}"),
+			MonographSections: []byte("{}"),
+			Provenance:        provJSON,
+		}); err != nil {
+			return nil, fmt.Errorf("insert canada product %s: %w", cp.BrandName, err)
+		}
+		productsCount++
+
+		for _, pkg := range cp.Packages {
+			pkgID := deterministicUUID(versionID, "package", pkg.CodeSystem+":"+pkg.PackageCode)
+			if err := q.InsertProductPackage(ctx, sqlcgen.InsertProductPackageParams{
+				PackageID:          pkgID,
+				ProductID:          pid,
+				CodeSystem:         pkg.CodeSystem,
+				PackageCode:        pkg.PackageCode,
+				RawCode:            pkg.RawCode,
+				PackageDescription: toPgText(pkg.PackageDescription),
+			}); err != nil {
+				return nil, fmt.Errorf("insert canada package %s: %w", pkg.PackageCode, err)
+			}
+			if err := q.InsertExternalCode(ctx, sqlcgen.InsertExternalCodeParams{
+				DatasetVersionID: versionID,
+				CodeSystem:       pkg.CodeSystem,
+				CodeValue:        pkg.PackageCode,
+				EntityType:       "clinical_drug",
+				EntityID:         cdID,
+				IsPrimary:        true,
+			}); err != nil {
+				return nil, fmt.Errorf("insert canada DIN crosswalk %s: %w", pkg.PackageCode, err)
+			}
+			if err := q.InsertExternalCode(ctx, sqlcgen.InsertExternalCodeParams{
+				DatasetVersionID: versionID,
+				CodeSystem:       pkg.CodeSystem,
+				CodeValue:        pkg.PackageCode,
+				EntityType:       "product",
+				EntityID:         pid,
+				IsPrimary:        false,
+			}); err != nil {
+				return nil, fmt.Errorf("insert canada product crosswalk %s: %w", pkg.PackageCode, err)
+			}
+		}
+	}
+
 	// 5. Insert curated YAML DDI rules
 	for _, r := range ddiRules.Rules {
 		matchJSON, err := json.Marshal(r.MatchSpec)
@@ -578,6 +708,31 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 		}
 	}
 
+	// 5d. Insert curated CPIC pharmacogenomics rules
+	for _, r := range pgxRules.Rules {
+		sid, ok := uniiToID[r.SubstanceUNII]
+		if !ok {
+			return nil, fmt.Errorf("pgx rule %s references unknown substance UNII %s", r.RuleID, r.SubstanceUNII)
+		}
+		citJSON, err := json.Marshal(r.Citations)
+		if err != nil {
+			return nil, fmt.Errorf("marshal pgx citations %s: %w", r.RuleID, err)
+		}
+		if err := q.InsertPGxRule(ctx, sqlcgen.InsertPGxRuleParams{
+			RuleID:           r.RuleID,
+			DatasetVersionID: versionID,
+			Gene:             strings.ToUpper(r.Gene),
+			Phenotype:        r.Phenotype,
+			SubstanceID:      sid,
+			CpicLevel:        strings.ToUpper(r.CPICLevel),
+			Recommendation:   strings.TrimSpace(r.Recommendation),
+			Implications:     strings.TrimSpace(r.Implications),
+			Citations:        citJSON,
+		}); err != nil {
+			return nil, fmt.Errorf("insert pgx rule %s: %w", r.RuleID, err)
+		}
+	}
+
 	// 6. Clinical Verification Gate (blocks atomic promotion if any golden clinical check fails)
 	verifiedChecks := 0
 	if opts.Verify {
@@ -610,6 +765,7 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 		DDIRulesCount:    len(ddiRules.Rules),
 		DosingRulesCount: len(dosingRules.Rules),
 		AllergyRuleCount: len(allergyRules.Rules),
+		PGxRulesCount:    len(pgxRules.Rules),
 		VerifiedChecks:   verifiedChecks,
 		Published:        opts.Publish,
 	}, nil

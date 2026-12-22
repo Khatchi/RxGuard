@@ -8,7 +8,9 @@ import (
 	"github.com/Khatchi/rxguard/internal/domain/cds/ddi"
 	"github.com/Khatchi/rxguard/internal/domain/cds/dosing"
 	"github.com/Khatchi/rxguard/internal/domain/cds/metrics"
+	"github.com/Khatchi/rxguard/internal/domain/cds/pgx"
 	"github.com/Khatchi/rxguard/internal/infra/postgres/sqlcgen"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/shopspring/decimal"
 )
 
@@ -163,6 +165,59 @@ func VerifySnapshot(ctx context.Context, q *sqlcgen.Queries, versionID string) (
 		return nil, fmt.Errorf("verify[allergy_scar_escalation]: SJS/TEN history MUST escalate Cefazolin to contraindicated")
 	}
 	report.Checks = append(report.Checks, "allergy_r1_cross_reactivity_and_scar_escalation")
+
+	// 6. CPIC Level A PGx: CYP2C19 Poor Metabolizer + Clopidogrel MUST trigger contraindicated.
+	rawPGx, err := q.ListPGxRulesWithSubstanceByVersion(ctx, versionID)
+	if err != nil {
+		return nil, fmt.Errorf("verify[pgx]: list rules: %w", err)
+	}
+	pgxRules := make([]pgx.Rule, 0, len(rawPGx))
+	for _, r := range rawPGx {
+		cits, err := pgx.ParseCitations(r.Citations)
+		if err != nil {
+			return nil, fmt.Errorf("verify[pgx]: parse citations %s: %w", r.RuleID, err)
+		}
+		pgxRules = append(pgxRules, pgx.Rule{
+			RuleID:         r.RuleID,
+			Gene:           r.Gene,
+			Phenotype:      r.Phenotype,
+			SubstanceUNII:  r.SubstanceUnii.String,
+			SubstanceName:  r.SubstanceDisplayName,
+			CPICLevel:      r.CpicLevel,
+			Implications:   r.Implications,
+			Recommendation: r.Recommendation,
+			Citations:      cits,
+		})
+	}
+	resPGx := pgx.Evaluate(
+		[]pgx.MedicationContext{{DisplayName: "Clopidogrel 75 mg", SubstanceUNIIs: []string{"A74586SNO7"}}},
+		[]pgx.GenotypeInput{{Gene: "CYP2C19", Phenotype: "PM"}},
+		pgxRules,
+		nil,
+	)
+	if resPGx.HighestSeverity != ddi.SeverityContraindicated {
+		return nil, fmt.Errorf("verify[pgx_cyp2c19_clopidogrel]: expected contraindicated for CYP2C19 PM + Clopidogrel, got %q", resPGx.HighestSeverity)
+	}
+	report.Checks = append(report.Checks, "pgx_cyp2c19_pm_clopidogrel_contraindicated")
+
+	// 7. Multi-region proof: Canadian DIN 02238682 (Plavix CA) resolves to Clopidogrel and country=CA filtering works.
+	dinMatches, err := q.ResolveExternalCode(ctx, sqlcgen.ResolveExternalCodeParams{
+		DatasetVersionID: versionID,
+		CodeSystem:       "DIN",
+		CodeValue:        "02238682",
+	})
+	if err != nil || len(dinMatches) == 0 {
+		return nil, fmt.Errorf("verify[multiregion_din]: unable to resolve Health Canada DIN 02238682: %v", err)
+	}
+	caProds, err := q.GetProductsByClinicalDrug(ctx, sqlcgen.GetProductsByClinicalDrugParams{
+		ClinicalDrugID:   dinMatches[0].EntityID,
+		DatasetVersionID: versionID,
+		CountryCode:      pgtype.Text{String: "CA", Valid: true},
+	})
+	if err != nil || len(caProds) == 0 {
+		return nil, fmt.Errorf("verify[multiregion_ca_products]: expected >=1 CA product for Clopidogrel, got %d (%v)", len(caProds), err)
+	}
+	report.Checks = append(report.Checks, "multiregion_health_canada_din_resolution")
 
 	report.ChecksPassed = len(report.Checks)
 	return report, nil
