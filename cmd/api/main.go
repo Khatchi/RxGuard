@@ -14,6 +14,7 @@ import (
 
 	"github.com/Khatchi/rxguard/internal/app"
 	"github.com/Khatchi/rxguard/internal/domain/auth"
+	"github.com/Khatchi/rxguard/internal/infra/observability"
 	"github.com/Khatchi/rxguard/internal/infra/postgres"
 	redisinfra "github.com/Khatchi/rxguard/internal/infra/redis"
 	httpapi "github.com/Khatchi/rxguard/internal/transport/http"
@@ -79,14 +80,24 @@ func main() {
 		rlCfg.Window = time.Duration(secs) * time.Second
 	}
 
+	shutdownTracing := observability.InitTracing()
+	defer func() {
+		shCtx, shCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer shCancel()
+		_ = shutdownTracing(shCtx)
+	}()
+
+	promMetrics := observability.NewMetrics()
 	svc := app.NewService(pool, cache)
 	keyStore := httpapi.NewPostgresKeyStore(pool)
 	router := httpapi.NewRouter(svc, logger, httpapi.RouterOptions{
-		Readiness:    checkers,
-		KeyStore:     keyStore,
-		RateLimiter:  limiter,
-		RateLimitCfg: rlCfg,
-		DisableAuth:  disableAuth,
+		Readiness:     checkers,
+		KeyStore:      keyStore,
+		RateLimiter:   limiter,
+		RateLimitCfg:  rlCfg,
+		Metrics:       promMetrics,
+		EnableTracing: true,
+		DisableAuth:   disableAuth,
 	})
 
 	srv := &http.Server{
