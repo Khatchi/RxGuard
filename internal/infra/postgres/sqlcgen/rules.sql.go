@@ -127,6 +127,43 @@ func (q *Queries) InsertInteractionRule(ctx context.Context, arg InsertInteracti
 	return err
 }
 
+const insertPGxRule = `-- name: InsertPGxRule :exec
+INSERT INTO pgx_rules (
+    rule_id, dataset_version_id, gene, phenotype, substance_id,
+    cpic_level, recommendation, implications, citations
+) VALUES (
+    $1, $2, $3, $4, $5,
+    $6, $7, $8, $9
+)
+`
+
+type InsertPGxRuleParams struct {
+	RuleID           string    `json:"rule_id"`
+	DatasetVersionID string    `json:"dataset_version_id"`
+	Gene             string    `json:"gene"`
+	Phenotype        string    `json:"phenotype"`
+	SubstanceID      uuid.UUID `json:"substance_id"`
+	CpicLevel        string    `json:"cpic_level"`
+	Recommendation   string    `json:"recommendation"`
+	Implications     string    `json:"implications"`
+	Citations        []byte    `json:"citations"`
+}
+
+func (q *Queries) InsertPGxRule(ctx context.Context, arg InsertPGxRuleParams) error {
+	_, err := q.db.Exec(ctx, insertPGxRule,
+		arg.RuleID,
+		arg.DatasetVersionID,
+		arg.Gene,
+		arg.Phenotype,
+		arg.SubstanceID,
+		arg.CpicLevel,
+		arg.Recommendation,
+		arg.Implications,
+		arg.Citations,
+	)
+	return err
+}
+
 const listAllergyRulesByVersion = `-- name: ListAllergyRulesByVersion :many
 SELECT
     rule_id, dataset_version_id, allergen_group_code, target_group_code,
@@ -302,6 +339,71 @@ func (q *Queries) ListInteractionRulesByVersion(ctx context.Context, datasetVers
 			&i.MatchSpec,
 			&i.ClinicalEffects,
 			&i.Management,
+			&i.Citations,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPGxRulesWithSubstanceByVersion = `-- name: ListPGxRulesWithSubstanceByVersion :many
+SELECT
+    pr.rule_id,
+    pr.dataset_version_id,
+    pr.gene,
+    pr.phenotype,
+    pr.substance_id,
+    s.unii AS substance_unii,
+    s.display_name AS substance_display_name,
+    pr.cpic_level,
+    pr.recommendation,
+    pr.implications,
+    pr.citations
+FROM pgx_rules pr
+JOIN substances s ON s.substance_id = pr.substance_id
+WHERE pr.dataset_version_id = $1
+ORDER BY pr.rule_id
+`
+
+type ListPGxRulesWithSubstanceByVersionRow struct {
+	RuleID               string      `json:"rule_id"`
+	DatasetVersionID     string      `json:"dataset_version_id"`
+	Gene                 string      `json:"gene"`
+	Phenotype            string      `json:"phenotype"`
+	SubstanceID          uuid.UUID   `json:"substance_id"`
+	SubstanceUnii        pgtype.Text `json:"substance_unii"`
+	SubstanceDisplayName string      `json:"substance_display_name"`
+	CpicLevel            string      `json:"cpic_level"`
+	Recommendation       string      `json:"recommendation"`
+	Implications         string      `json:"implications"`
+	Citations            []byte      `json:"citations"`
+}
+
+func (q *Queries) ListPGxRulesWithSubstanceByVersion(ctx context.Context, datasetVersionID string) ([]ListPGxRulesWithSubstanceByVersionRow, error) {
+	rows, err := q.db.Query(ctx, listPGxRulesWithSubstanceByVersion, datasetVersionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPGxRulesWithSubstanceByVersionRow{}
+	for rows.Next() {
+		var i ListPGxRulesWithSubstanceByVersionRow
+		if err := rows.Scan(
+			&i.RuleID,
+			&i.DatasetVersionID,
+			&i.Gene,
+			&i.Phenotype,
+			&i.SubstanceID,
+			&i.SubstanceUnii,
+			&i.SubstanceDisplayName,
+			&i.CpicLevel,
+			&i.Recommendation,
+			&i.Implications,
 			&i.Citations,
 		); err != nil {
 			return nil, err
