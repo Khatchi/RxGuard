@@ -7,6 +7,7 @@ import (
 	"github.com/Khatchi/rxguard/internal/domain/cds/ddi"
 	"github.com/Khatchi/rxguard/internal/domain/cds/dosing"
 	"github.com/Khatchi/rxguard/internal/domain/cds/metrics"
+	"github.com/Khatchi/rxguard/internal/domain/cds/pgx"
 	"github.com/shopspring/decimal"
 )
 
@@ -36,8 +37,14 @@ func TestReview_UnifiedGeriatricRegimen(t *testing.T) {
 		AllergyMeds: []allergy.MedicationContext{
 			{DisplayName: "Cefazolin 1000 mg IV", SubstanceUNIIs: []string{"IHS69L0Y4T"}, R1Groups: []string{"R1_CEFAZOLIN_UNIQUE"}},
 		},
+		PGxMeds: []pgx.MedicationContext{
+			{DisplayName: "Clopidogrel 75 mg", SubstanceUNIIs: []string{"A74586SNO7"}},
+		},
 		Allergies: []allergy.AllergyContext{
 			{AllergenName: "Amoxicillin", SubstanceUNII: "804826J2HU", R1Groups: []string{"R1_AMINO_PENICILLIN"}, ReactionType: allergy.ReactionIgEAnaphylaxis},
+		},
+		Genotypes: []pgx.GenotypeInput{
+			{Gene: "CYP2C19", Phenotype: "PM"},
 		},
 		DDIRules: []ddi.Rule{
 			{
@@ -60,6 +67,9 @@ func TestReview_UnifiedGeriatricRegimen(t *testing.T) {
 		AllergyRules: []allergy.CrossReactivityRule{
 			{RuleID: "ALLERGY-BLACTAM-R1-AMOX-CEFAZOLIN", AllergenGroupCode: "R1_AMINO_PENICILLIN", TargetGroupCode: "R1_CEFAZOLIN_UNIQUE", Mechanism: "R1_SIDE_CHAIN", RiskLevel: allergy.RiskNegligible},
 		},
+		PGxRules: []pgx.Rule{
+			{RuleID: "PGX-CYP2C19-CLOPIDOGREL-PM", Gene: "CYP2C19", Phenotype: "Poor Metabolizer", SubstanceUNII: "A74586SNO7", SubstanceName: "Clopidogrel", CPICLevel: "A", Recommendation: "Avoid clopidogrel; use prasugrel or ticagrelor."},
+		},
 		Unmapped: []ddi.UnmappedInput{{Field: "medications[4]", System: "NDC", Code: "99999-999-99", Reason: "code_not_found"}},
 	})
 	if err != nil {
@@ -71,7 +81,7 @@ func TestReview_UnifiedGeriatricRegimen(t *testing.T) {
 	if res.Summary.HighestSeverity != ddi.SeverityContraindicated {
 		t.Fatalf("HighestSeverity = %q, want contraindicated", res.Summary.HighestSeverity)
 	}
-	if res.Summary.InteractionCount != 1 || res.Summary.DosingAlertCount != 2 || res.Summary.AllergyAlertCnt != 1 {
+	if res.Summary.InteractionCount != 1 || res.Summary.DosingAlertCount != 2 || res.Summary.AllergyAlertCnt != 1 || res.Summary.PGxAlertCount != 1 {
 		t.Fatalf("unexpected summary counts: %+v", res.Summary)
 	}
 	if res.AllergyAlerts[0].Severity != allergy.SeverityInfo || res.AllergyAlerts[0].RiskLevel != allergy.RiskNegligible {

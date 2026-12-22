@@ -12,6 +12,7 @@ import (
 	"github.com/Khatchi/rxguard/internal/domain/cds/ddi"
 	"github.com/Khatchi/rxguard/internal/domain/cds/dosing"
 	"github.com/Khatchi/rxguard/internal/domain/cds/metrics"
+	"github.com/Khatchi/rxguard/internal/domain/cds/pgx"
 	"github.com/Khatchi/rxguard/internal/domain/cds/regimen"
 	"github.com/Khatchi/rxguard/internal/domain/terminology"
 	"github.com/Khatchi/rxguard/internal/infra/postgres/sqlcgen"
@@ -64,9 +65,26 @@ type AllergyCheckResponse struct {
 	Disclaimer           string              `json:"disclaimer"`
 }
 
+type PGxCheckRequest struct {
+	Medications []MedicationInput   `json:"medications"`
+	Genotypes   []pgx.GenotypeInput `json:"genotypes"`
+}
+
+type PGxCheckResponse struct {
+	DatasetVersion       string              `json:"dataset_version"`
+	EvaluatedAt          time.Time           `json:"evaluated_at"`
+	IncompleteEvaluation bool                `json:"incomplete_evaluation"`
+	UnmappedInputs       []ddi.UnmappedInput `json:"unmapped_inputs"`
+	HighestSeverity      ddi.Severity        `json:"highest_severity"`
+	TotalFound           int                 `json:"total_found"`
+	Alerts               []pgx.Alert         `json:"alerts"`
+	Disclaimer           string              `json:"disclaimer"`
+}
+
 type RegimenReviewRequest struct {
 	Medications  []MedicationInput     `json:"medications"`
 	Allergies    []AllergyInput        `json:"allergies,omitempty"`
+	Genotypes    []pgx.GenotypeInput   `json:"genotypes,omitempty"`
 	Patient      *metrics.PatientInput `json:"patient,omitempty"`
 	MinRiskLevel string                `json:"min_risk_level,omitempty"` // negligible (default) | low | moderate | high
 }
@@ -81,6 +99,7 @@ type RegimenReviewResponse struct {
 	Interactions         []ddi.Alert             `json:"interactions"`
 	DosingAlerts         []dosing.Alert          `json:"dosing_alerts"`
 	AllergyAlerts        []allergy.Alert         `json:"allergy_alerts"`
+	PGxAlerts            []pgx.Alert             `json:"pgx_alerts"`
 	Disclaimer           string                  `json:"disclaimer"`
 }
 
@@ -203,13 +222,59 @@ func (s *Service) CheckAllergies(ctx context.Context, req AllergyCheckRequest) (
 	}, nil
 }
 
-// ReviewRegimen runs unified clinical metrics, DDI, dosing, and allergy evaluation in one stateless call.
+func (s *Service) CheckPGx(ctx context.Context, req PGxCheckRequest) (*PGxCheckResponse, error) {
+	if len(req.Medications) == 0 || len(req.Medications) > 50 {
+		return nil, fmt.Errorf("%w: medications must contain between 1 and 50 items", ErrInvalidInput)
+	}
+	if len(req.Genotypes) == 0 || len(req.Genotypes) > 25 {
+		return nil, fmt.Errorf("%w: genotypes must contain between 1 and 25 items", ErrInvalidInput)
+	}
+	ver, err := s.activeVersionID(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	meds, unmapped, err := s.resolveMedicationInputs(ctx, ver, req.Medications)
+	if err != nil {
+		return nil, err
+	}
+	rules, err := s.loadPGxRules(ctx, ver)
+	if err != nil {
+		return nil, err
+	}
+
+	pgxMeds := make([]pgx.MedicationContext, 0, len(meds))
+	for _, m := range meds {
+		pgxMeds = append(pgxMeds, pgx.MedicationContext{
+			InputCode:      m.InputCode,
+			DisplayName:    m.DisplayName,
+			SubstanceUNIIs: m.UNIIs,
+		})
+	}
+
+	eval := pgx.Evaluate(pgxMeds, req.Genotypes, rules, unmapped)
+	return &PGxCheckResponse{
+		DatasetVersion:       ver,
+		EvaluatedAt:          time.Now().UTC(),
+		IncompleteEvaluation: eval.IncompleteEvaluation,
+		UnmappedInputs:       eval.UnmappedInputs,
+		HighestSeverity:      eval.HighestSeverity,
+		TotalFound:           eval.TotalFound,
+		Alerts:               eval.Alerts,
+		Disclaimer:           ClinicalDisclaimer,
+	}, nil
+}
+
+// ReviewRegimen runs unified clinical metrics, DDI, dosing, allergy, and CPIC PGx evaluation in one stateless call.
 func (s *Service) ReviewRegimen(ctx context.Context, req RegimenReviewRequest) (*RegimenReviewResponse, error) {
 	if len(req.Medications) == 0 || len(req.Medications) > 50 {
 		return nil, fmt.Errorf("%w: medications must contain between 1 and 50 items", ErrInvalidInput)
 	}
 	if len(req.Allergies) > 50 {
 		return nil, fmt.Errorf("%w: allergies cannot exceed 50 items", ErrInvalidInput)
+	}
+	if len(req.Genotypes) > 25 {
+		return nil, fmt.Errorf("%w: genotypes cannot exceed 25 items", ErrInvalidInput)
 	}
 	minRisk, ok := allergy.ParseRiskLevel(req.MinRiskLevel)
 	if !ok {
@@ -247,9 +312,14 @@ func (s *Service) ReviewRegimen(ctx context.Context, req RegimenReviewRequest) (
 	if err != nil {
 		return nil, err
 	}
+	pgxRules, err := s.loadPGxRules(ctx, ver)
+	if err != nil {
+		return nil, err
+	}
 
 	ddiMeds := make([]ddi.MedicationContext, 0, len(meds))
 	dosingOrders := make([]dosing.MedicationOrder, 0, len(meds))
+	pgxMeds := make([]pgx.MedicationContext, 0, len(meds))
 	for _, m := range meds {
 		atcSet := map[string]bool{}
 		for _, sid := range m.SubstanceIDs {
@@ -271,18 +341,26 @@ func (s *Service) ReviewRegimen(ctx context.Context, req RegimenReviewRequest) (
 			SubstanceUNIIs: m.UNIIs,
 			Dose:           m.Dose,
 		})
+		pgxMeds = append(pgxMeds, pgx.MedicationContext{
+			InputCode:      m.InputCode,
+			DisplayName:    m.DisplayName,
+			SubstanceUNIIs: m.UNIIs,
+		})
 	}
 
 	res, err := regimen.Review(regimen.Input{
 		DDIMeds:      ddiMeds,
 		DosingOrders: dosingOrders,
 		AllergyMeds:  buildAllergyMedContexts(meds, r1BySub),
+		PGxMeds:      pgxMeds,
 		Allergies:    buildAllergyContexts(als, r1BySub),
+		Genotypes:    req.Genotypes,
 		Patient:      req.Patient,
 		AllergyOpts:  allergy.Options{MinRiskLevel: minRisk},
 		DDIRules:     ddiRules,
 		DosingRules:  dosingRules,
 		AllergyRules: allergyRules,
+		PGxRules:     pgxRules,
 		Unmapped:     unmapped,
 	})
 	if err != nil {
@@ -299,6 +377,7 @@ func (s *Service) ReviewRegimen(ctx context.Context, req RegimenReviewRequest) (
 		Interactions:         res.Interactions,
 		DosingAlerts:         res.DosingAlerts,
 		AllergyAlerts:        res.AllergyAlerts,
+		PGxAlerts:            res.PGxAlerts,
 		Disclaimer:           ClinicalDisclaimer,
 	}, nil
 }
@@ -599,6 +678,32 @@ func (s *Service) loadAllergyRules(ctx context.Context, ver string) ([]allergy.C
 			RiskLevel:         allergy.RiskLevel(r.RiskLevel),
 			Guidance:          r.Guidance,
 			Citations:         cits,
+		})
+	}
+	return rules, nil
+}
+
+func (s *Service) loadPGxRules(ctx context.Context, ver string) ([]pgx.Rule, error) {
+	raw, err := s.q.ListPGxRulesWithSubstanceByVersion(ctx, ver)
+	if err != nil {
+		return nil, fmt.Errorf("list pgx rules: %w", err)
+	}
+	rules := make([]pgx.Rule, 0, len(raw))
+	for _, r := range raw {
+		cits, err := pgx.ParseCitations(r.Citations)
+		if err != nil {
+			return nil, fmt.Errorf("parse pgx rule %s: %w", r.RuleID, err)
+		}
+		rules = append(rules, pgx.Rule{
+			RuleID:         r.RuleID,
+			Gene:           r.Gene,
+			Phenotype:      r.Phenotype,
+			SubstanceUNII:  r.SubstanceUnii.String,
+			SubstanceName:  r.SubstanceDisplayName,
+			CPICLevel:      r.CpicLevel,
+			Implications:   r.Implications,
+			Recommendation: r.Recommendation,
+			Citations:      cits,
 		})
 	}
 	return rules, nil

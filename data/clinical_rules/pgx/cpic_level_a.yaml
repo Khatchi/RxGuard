@@ -1,0 +1,73 @@
+schema_version: "1.0"
+rules:
+  - rule_id: "PGX-CYP2C19-CLOPIDOGREL-PM"
+    gene: "CYP2C19"
+    phenotype: "Poor Metabolizer"
+    substance_unii: "A74586SNO7" # Clopidogrel
+    cpic_level: "A"
+    implications: "Greatly reduced bioactivation of clopidogrel to its active thiol metabolite; high risk of stent thrombosis and major adverse cardiovascular events."
+    recommendation: "Avoid clopidogrel for ACS/PCI; prescribe an alternative P2Y12 inhibitor not dependent on CYP2C19 (e.g., prasugrel or ticagrelor) if no contraindication."
+    citations:
+      - source: "CPIC Guideline"
+        title: "Clinical Pharmacogenetics Implementation Consortium Guideline for CYP2C19 Genotype and Clopidogrel Therapy: 2022 Update"
+        pmid: "35034351"
+
+  - rule_id: "PGX-CYP2C19-CLOPIDOGREL-IM"
+    gene: "CYP2C19"
+    phenotype: "Intermediate Metabolizer"
+    substance_unii: "A74586SNO7" # Clopidogrel
+    cpic_level: "A"
+    implications: "Reduced bioactivation of clopidogrel with diminished platelet inhibition and increased risk of cardiovascular events in ACS/PCI."
+    recommendation: "Avoid clopidogrel in ACS/PCI patients; use prasugrel or ticagrelor if clinically appropriate."
+    citations:
+      - source: "CPIC Guideline"
+        title: "Clinical Pharmacogenetics Implementation Consortium Guideline for CYP2C19 Genotype and Clopidogrel Therapy: 2022 Update"
+        pmid: "35034351"
+
+  - rule_id: "PGX-SLCO1B1-SIMVASTATIN-PF"
+    gene: "SLCO1B1"
+    phenotype: "Poor Function"
+    substance_unii: "AGG2FN16EV" # Simvastatin
+    cpic_level: "A"
+    implications: "Markedly increased systemic simvastatin acid exposure with high risk of statin-associated myopathy and rhabdomyolysis."
+    recommendation: "Avoid simvastatin; prescribe an alternative statin with lower SLCO1B1 sensitivity (e.g., pravastatin, rosuvastatin, or fluvastatin)."
+    citations:
+      - source: "CPIC Guideline"
+        title: "CPIC Guideline for SLCO1B1, ABCG2, and CYP2C9 genotypes and Statin-Associated Musculoskeletal Symptoms (2022)"
+        pmid: "35152405"
+
+  - rule_id: "PGX-SLCO1B1-SIMVASTATIN-DF"
+    gene: "SLCO1B1"
+    phenotype: "Decreased Function"
+    substance_unii: "AGG2FN16EV" # Simvastatin
+    cpic_level: "A"
+    implications: "Increased systemic simvastatin exposure and elevated myopathy risk, especially at doses > 20 mg/day."
+    recommendation: "Prescribe an alternative statin or limit simvastatin dose (<= 20 mg/day) with close monitoring for myopathy."
+    citations:
+      - source: "CPIC Guideline"
+        title: "CPIC Guideline for SLCO1B1, ABCG2, and CYP2C9 genotypes and Statin-Associated Musculoskeletal Symptoms (2022)"
+        pmid: "35152405"
+
+  - rule_id: "PGX-CYP2C9-WARFARIN-PM"
+    gene: "CYP2C9"
+    phenotype: "Poor Metabolizer"
+    substance_unii: "5Q7ZVV76EI" # Warfarin
+    cpic_level: "A"
+    implications: "Severely reduced metabolic clearance of S-warfarin; prolonged half-life and high risk of supratherapeutic INR and major bleeding."
+    recommendation: "Use a validated pharmacogenetic dosing algorithm (e.g., Gage/IWPC) or initiate at a substantially lower dose with frequent INR monitoring."
+    citations:
+      - source: "CPIC Guideline"
+        title: "CPIC Guideline for Pharmacogenetics-Guided Warfarin Dosing: 2017 Update"
+        pmid: "28198005"
+
+  - rule_id: "PGX-CYP2C19-OMEPRAZOLE-UM"
+    gene: "CYP2C19"
+    phenotype: "Ultrarapid Metabolizer"
+    substance_unii: "KG60484QX9" # Omeprazole
+    cpic_level: "A"
+    implications: "Increased CYP2C19-mediated clearance reduces omeprazole plasma exposure and raises risk of therapeutic failure."
+    recommendation: "Increase starting dose by 100% (monitor for efficacy) or consider a PPI less reliant on CYP2C19 (e.g., rabeprazole)."
+    citations:
+      - source: "CPIC Guideline"
+        title: "CPIC Guideline for CYP2C19 and Proton Pump Inhibitor Dosing (2020)"
+        pmid: "32770672"

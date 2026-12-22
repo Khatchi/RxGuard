@@ -1,0 +1,75 @@
+schema_version: "1.0"
+source:
+  source_id: "HEALTH_CANADA_DPD"
+  name: "Health Canada Drug Product Database (DPD)"
+  authority: "Health Canada"
+  license_type: "Open Government Licence - Canada"
+  homepage_url: "https://health-products.canada.ca/dpd-bdpp/"
+
+# Canadian DIN marketed products linked onto the same canonical clinical_drugs (via rxcui) as US NDCs.
+products:
+  - rxcui: "617296" # amoxicillin 875 mg / clavulanate 125 mg Oral Tablet
+    country_code: "CA"
+    brand_name: "Clavulin-875"
+    is_generic: false
+    manufacturer_name: "GlaxoSmithKline Inc."
+    regulatory_agency: "HEALTH_CANADA"
+    marketing_status: "active"
+    approval_number: "02238831"
+    packages:
+      - { code_system: "DIN", package_code: "02238831", raw_code: "02238831", package_description: "Health Canada DIN 02238831 (Oral Tablet)" }
+
+  - rxcui: "197361" # amlodipine 5 mg Oral Tablet
+    country_code: "CA"
+    brand_name: "Norvasc"
+    is_generic: false
+    manufacturer_name: "Upjohn Canada ULC"
+    regulatory_agency: "HEALTH_CANADA"
+    marketing_status: "active"
+    approval_number: "00878928"
+    packages:
+      - { code_system: "DIN", package_code: "00878928", raw_code: "00878928", package_description: "Health Canada DIN 00878928 (5 mg Tablet)" }
+
+  - rxcui: "309362" # clopidogrel 75 mg Oral Tablet
+    country_code: "CA"
+    brand_name: "Plavix"
+    is_generic: false
+    manufacturer_name: "Sanofi-Aventis Canada Inc."
+    regulatory_agency: "HEALTH_CANADA"
+    marketing_status: "active"
+    approval_number: "02238682"
+    packages:
+      - { code_system: "DIN", package_code: "02238682", raw_code: "02238682", package_description: "Health Canada DIN 02238682 (75 mg Tablet)" }
+
+  - rxcui: "312961" # simvastatin 40 mg Oral Tablet
+    country_code: "CA"
+    brand_name: "Zocor"
+    is_generic: false
+    manufacturer_name: "Organon Canada Inc."
+    regulatory_agency: "HEALTH_CANADA"
+    marketing_status: "active"
+    approval_number: "00884359"
+    packages:
+      - { code_system: "DIN", package_code: "00884359", raw_code: "00884359", package_description: "Health Canada DIN 00884359 (40 mg Tablet)" }
+
+  - rxcui: "860975" # metformin hydrochloride 500 mg Oral Tablet
+    country_code: "CA"
+    brand_name: "Glucophage"
+    is_generic: false
+    manufacturer_name: "Sanofi-Aventis Canada Inc."
+    regulatory_agency: "HEALTH_CANADA"
+    marketing_status: "active"
+    approval_number: "02099233"
+    packages:
+      - { code_system: "DIN", package_code: "02099233", raw_code: "02099233", package_description: "Health Canada DIN 02099233 (500 mg Tablet)" }
+
+  - rxcui: "855635" # diclofenac sodium 10 mg/g Topical Gel
+    country_code: "CA"
+    brand_name: "Voltaren Emulgel"
+    is_generic: false
+    manufacturer_name: "Haleon Canada ULC"
+    regulatory_agency: "HEALTH_CANADA"
+    marketing_status: "active"
+    approval_number: "02247775"
+    packages:
+      - { code_system: "DIN", package_code: "02247775", raw_code: "02247775", package_description: "Health Canada DIN 02247775 (Topical Gel)" }

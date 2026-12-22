@@ -70,3 +70,30 @@ SELECT
 FROM allergy_cross_reactivity_rules
 WHERE dataset_version_id = $1
 ORDER BY rule_id;
+
+-- name: InsertPGxRule :exec
+INSERT INTO pgx_rules (
+    rule_id, dataset_version_id, gene, phenotype, substance_id,
+    cpic_level, recommendation, implications, citations
+) VALUES (
+    $1, $2, $3, $4, $5,
+    $6, $7, $8, $9
+);
+
+-- name: ListPGxRulesWithSubstanceByVersion :many
+SELECT
+    pr.rule_id,
+    pr.dataset_version_id,
+    pr.gene,
+    pr.phenotype,
+    pr.substance_id,
+    s.unii AS substance_unii,
+    s.display_name AS substance_display_name,
+    pr.cpic_level,
+    pr.recommendation,
+    pr.implications,
+    pr.citations
+FROM pgx_rules pr
+JOIN substances s ON s.substance_id = pr.substance_id
+WHERE pr.dataset_version_id = $1
+ORDER BY pr.rule_id;

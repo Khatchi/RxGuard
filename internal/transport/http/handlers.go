@@ -11,6 +11,7 @@ import (
 
 	"github.com/Khatchi/rxguard/internal/app"
 	"github.com/Khatchi/rxguard/internal/domain/cds/metrics"
+	"github.com/Khatchi/rxguard/internal/transport/http/fhir"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
@@ -52,7 +53,7 @@ func NewRouter(svc *app.Service, logger *slog.Logger, opts RouterOptions) http.H
 	r.Get("/healthz", s.handleHealthz)
 	r.Get("/readyz", s.handleReadyz)
 
-	r.Route("/v1", func(r chi.Router) {
+	applyProtected := func(r chi.Router) {
 		// Security invariant: Auth MUST execute BEFORE RateLimit so tier quotas apply accurately.
 		if !opts.DisableAuth && opts.KeyStore != nil {
 			r.Use(APIKeyAuth(opts.KeyStore, logger))
@@ -64,6 +65,10 @@ func NewRouter(svc *app.Service, logger *slog.Logger, opts RouterOptions) http.H
 			}
 			r.Use(RateLimit(opts.RateLimiter, cfg, logger))
 		}
+	}
+
+	r.Route("/v1", func(r chi.Router) {
+		applyProtected(r)
 
 		r.Get("/datasets/current", s.handleGetCurrentDataset)
 		r.Post("/codes/resolve", s.handleResolveCodes)
@@ -77,8 +82,15 @@ func NewRouter(svc *app.Service, logger *slog.Logger, opts RouterOptions) http.H
 			r.Post("/interactions/check", s.handleCheckInteractions)
 			r.Post("/dosing/evaluate", s.handleEvaluateDosing)
 			r.Post("/allergies/check", s.handleCheckAllergies)
+			r.Post("/pgx/check", s.handleCheckPGx)
 			r.Post("/regimen-review", s.handleReviewRegimen)
 		})
+	})
+
+	// HL7 FHIR R4 read-only interoperability endpoints (protected by identical auth & rate limiting).
+	r.Route("/fhir/r4", func(r chi.Router) {
+		applyProtected(r)
+		r.Get("/MedicationKnowledge/{id}", s.handleGetFHIRMedicationKnowledge)
 	})
 
 	return r
@@ -244,6 +256,20 @@ func (s *Server) handleCheckAllergies(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res.DatasetVersion, res)
 }
 
+func (s *Server) handleCheckPGx(w http.ResponseWriter, r *http.Request) {
+	var req app.PGxCheckRequest
+	if err := decodeStrictJSON(w, r, 1<<20, &req); err != nil {
+		writeProblem(w, r, http.StatusBadRequest, "malformed-json", "Invalid Request Body", err.Error())
+		return
+	}
+	res, err := s.svc.CheckPGx(r.Context(), req)
+	if err != nil {
+		s.handleServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res.DatasetVersion, res)
+}
+
 func (s *Server) handleReviewRegimen(w http.ResponseWriter, r *http.Request) {
 	var req app.RegimenReviewRequest
 	if err := decodeStrictJSON(w, r, 1<<20, &req); err != nil {
@@ -256,6 +282,31 @@ func (s *Server) handleReviewRegimen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res.DatasetVersion, res)
+}
+
+func (s *Server) handleGetFHIRMedicationKnowledge(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		fhir.WriteOperationOutcome(w, http.StatusBadRequest, "invalid", "Path parameter 'id' must be a valid UUID.")
+		return
+	}
+	detail, err := s.svc.GetDrugByID(r.Context(), id, true, true, r.URL.Query().Get("country"))
+	if err != nil {
+		if errors.Is(err, app.ErrNotFound) {
+			fhir.WriteOperationOutcome(w, http.StatusNotFound, "not-found", "MedicationKnowledge resource not found in active dataset.")
+			return
+		}
+		if errors.Is(err, app.ErrNoActiveDataset) {
+			fhir.WriteOperationOutcome(w, http.StatusServiceUnavailable, "transient", "No active dataset snapshot is currently published.")
+			return
+		}
+		s.logger.Error("fhir_lookup_failed", "request_id", middleware.GetReqID(r.Context()), "error", err)
+		fhir.WriteOperationOutcome(w, http.StatusInternalServerError, "exception", "An unexpected error occurred.")
+		return
+	}
+
+	mk := fhir.BuildMedicationKnowledge(detail)
+	writeCacheableTypedJSON(w, r, http.StatusOK, fhir.ContentTypeFHIR, detail.DatasetVersion, mk)
 }
 
 func (s *Server) handleServiceError(w http.ResponseWriter, r *http.Request, err error) {
