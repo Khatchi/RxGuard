@@ -1,7 +1,7 @@
 DATABASE_URL ?= postgres://rxguard:rxguard_dev@localhost:5439/rxguard?sslmode=disable
 REDIS_URL ?= redis://localhost:6380/0
 
-.PHONY: up down sqlc migrate seed verify create-key run-api test test-clinical vet
+.PHONY: up down sqlc migrate seed verify create-key run-api test test-clinical test-integration bench vet
 
 up:
 	docker compose -f deployments/docker-compose.yml up -d
@@ -32,6 +32,12 @@ test:
 
 test-clinical:
 	go test -race -v ./internal/domain/cds/...
+
+test-integration:
+	DATABASE_URL="$(DATABASE_URL)" REDIS_URL="$(REDIS_URL)" go test -tags=integration -race -count=1 -v ./tests/integration/...
+
+bench:
+	go test -bench=. -benchmem ./internal/domain/cds/...
 
 vet:
 	go vet ./...

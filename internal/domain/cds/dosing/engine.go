@@ -296,10 +296,10 @@ func selectWeight(pm *metrics.PatientMetrics, basis string) *decimal.Decimal {
 }
 
 func inRenalTier(val decimal.Decimal, t RenalTier) bool {
-	if min := parseOptDec(t.MinInclusive); min != nil && val.LessThan(*min) {
+	if minVal := parseOptDec(t.MinInclusive); minVal != nil && val.LessThan(*minVal) {
 		return false
 	}
-	if max := parseOptDec(t.MaxExclusive); max != nil && !val.LessThan(*max) {
+	if maxVal := parseOptDec(t.MaxExclusive); maxVal != nil && !val.LessThan(*maxVal) {
 		return false
 	}
 	return true

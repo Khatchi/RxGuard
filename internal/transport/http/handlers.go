@@ -11,6 +11,7 @@ import (
 
 	"github.com/Khatchi/rxguard/internal/app"
 	"github.com/Khatchi/rxguard/internal/domain/cds/metrics"
+	"github.com/Khatchi/rxguard/internal/infra/observability"
 	"github.com/Khatchi/rxguard/internal/transport/http/fhir"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -25,6 +26,7 @@ type Server struct {
 	svc       *app.Service
 	logger    *slog.Logger
 	readiness []ReadinessChecker
+	metrics   *observability.Metrics
 }
 
 type RouterOptions struct {
@@ -32,6 +34,8 @@ type RouterOptions struct {
 	KeyStore      KeyLookup
 	RateLimiter   Limiter
 	RateLimitCfg  RateLimitConfig
+	Metrics       *observability.Metrics
+	EnableTracing bool
 	DisableAuth   bool
 }
 
@@ -40,18 +44,29 @@ func NewRouter(svc *app.Service, logger *slog.Logger, opts RouterOptions) http.H
 		svc:       svc,
 		logger:    logger,
 		readiness: opts.Readiness,
+		metrics:   opts.Metrics,
 	}
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Timeout(30 * time.Second))
+	if opts.EnableTracing {
+		r.Use(observability.TracingMiddleware("rxguard-api"))
+	}
+	if opts.Metrics != nil {
+		r.Use(opts.Metrics.HTTPMiddleware())
+	}
 	r.Use(PHISafeLogger(logger))
 
-	// Operational probes (unauthenticated & exempt from rate limits)
+	// Public operational & API documentation endpoints (unauthenticated & exempt from rate limits).
 	r.Get("/healthz", s.handleHealthz)
 	r.Get("/readyz", s.handleReadyz)
+	r.Get("/openapi.yaml", s.handleOpenAPISpec)
+	r.Get("/docs", s.handleDocsUI)
+	if opts.Metrics != nil {
+		r.Handle("/metrics", opts.Metrics.Handler())
+	}
 
 	applyProtected := func(r chi.Router) {
 		// Security invariant: Auth MUST execute BEFORE RateLimit so tier quotas apply accurately.
@@ -127,8 +142,8 @@ func (s *Server) handleGetCurrentDataset(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleSearchDrugs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	offset, _ := strconv.Atoi(q.Get("offset"))
+	limit, _ := strconv.ParseInt(q.Get("limit"), 10, 32)
+	offset, _ := strconv.ParseInt(q.Get("offset"), 10, 32)
 
 	res, err := s.svc.SearchDrugs(r.Context(), app.SearchParams{
 		Query:       q.Get("q"),
@@ -225,6 +240,9 @@ func (s *Server) handleCheckInteractions(w http.ResponseWriter, r *http.Request)
 		s.handleServiceError(w, r, err)
 		return
 	}
+	for _, a := range res.Alerts {
+		s.metrics.RecordCDSAlert("ddi", string(a.Severity))
+	}
 	writeJSON(w, http.StatusOK, res.DatasetVersion, res)
 }
 
@@ -238,6 +256,9 @@ func (s *Server) handleEvaluateDosing(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.handleServiceError(w, r, err)
 		return
+	}
+	for _, a := range res.Alerts {
+		s.metrics.RecordCDSAlert("dosing", string(a.Severity))
 	}
 	writeJSON(w, http.StatusOK, res.DatasetVersion, res)
 }
@@ -253,6 +274,9 @@ func (s *Server) handleCheckAllergies(w http.ResponseWriter, r *http.Request) {
 		s.handleServiceError(w, r, err)
 		return
 	}
+	for _, a := range res.Alerts {
+		s.metrics.RecordCDSAlert("allergy", string(a.Severity))
+	}
 	writeJSON(w, http.StatusOK, res.DatasetVersion, res)
 }
 
@@ -267,6 +291,9 @@ func (s *Server) handleCheckPGx(w http.ResponseWriter, r *http.Request) {
 		s.handleServiceError(w, r, err)
 		return
 	}
+	for _, a := range res.Alerts {
+		s.metrics.RecordCDSAlert("pgx", string(a.Severity))
+	}
 	writeJSON(w, http.StatusOK, res.DatasetVersion, res)
 }
 
@@ -280,6 +307,18 @@ func (s *Server) handleReviewRegimen(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.handleServiceError(w, r, err)
 		return
+	}
+	for _, a := range res.Interactions {
+		s.metrics.RecordCDSAlert("ddi", string(a.Severity))
+	}
+	for _, a := range res.DosingAlerts {
+		s.metrics.RecordCDSAlert("dosing", string(a.Severity))
+	}
+	for _, a := range res.AllergyAlerts {
+		s.metrics.RecordCDSAlert("allergy", string(a.Severity))
+	}
+	for _, a := range res.PGxAlerts {
+		s.metrics.RecordCDSAlert("pgx", string(a.Severity))
 	}
 	writeJSON(w, http.StatusOK, res.DatasetVersion, res)
 }

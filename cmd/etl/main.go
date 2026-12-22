@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -20,55 +21,59 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
 
-	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: etl <migrate|seed|verify|create-key|fetch-dpd> [flags]")
+	if err := run(logger, os.Args[1:]); err != nil {
+		logger.Error("etl failed", "error", err)
 		os.Exit(1)
+	}
+}
+
+func run(logger *slog.Logger, args []string) error {
+	if len(args) < 1 {
+		return errors.New("usage: etl <migrate|seed|verify|create-key|fetch-dpd> [flags]")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
 	// fetch-dpd queries Health Canada's open REST API without requiring a local database connection.
-	if os.Args[1] == "fetch-dpd" {
-		fs := flag.NewFlagSet("fetch-dpd", flag.ExitOnError)
+	if args[0] == "fetch-dpd" {
+		fs := flag.NewFlagSet("fetch-dpd", flag.ContinueOnError)
 		din := fs.String("din", "02238682", "8-digit Health Canada DIN to fetch")
-		_ = fs.Parse(os.Args[2:])
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
 
 		client := sources.NewDPDClient("", nil)
 		rec, err := client.FetchByDIN(ctx, *din)
 		if err != nil {
-			logger.Error("fetch-dpd failed", "din", *din, "error", err)
-			os.Exit(1)
+			return fmt.Errorf("fetch-dpd %s: %w", *din, err)
 		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		_ = enc.Encode(rec)
-		return
+		return enc.Encode(rec)
 	}
 
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
-		fmt.Fprintln(os.Stderr, "DATABASE_URL is required")
-		os.Exit(1)
+		return errors.New("DATABASE_URL is required")
 	}
 
 	pool, err := postgres.NewPool(ctx, dbURL)
 	if err != nil {
-		logger.Error("database connection failed", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("database connection failed: %w", err)
 	}
 	defer pool.Close()
 
-	switch os.Args[1] {
+	switch args[0] {
 	case "migrate":
 		if err := postgres.RunMigrations(ctx, pool); err != nil {
-			logger.Error("migration failed", "error", err)
-			os.Exit(1)
+			return fmt.Errorf("migration failed: %w", err)
 		}
 		logger.Info("migrations applied successfully")
+		return nil
 
 	case "seed":
-		fs := flag.NewFlagSet("seed", flag.ExitOnError)
+		fs := flag.NewFlagSet("seed", flag.ContinueOnError)
 		seedPath := fs.String("seed-file", "data/seed/clinical_seed.yaml", "path to clinical seed YAML")
 		ddiPath := fs.String("ddi-file", "data/clinical_rules/ddi/high_priority.yaml", "path to DDI rules YAML")
 		dosingPath := fs.String("dosing-file", "data/clinical_rules/dosing/renal_and_high_alert.yaml", "path to dosing rules YAML")
@@ -78,7 +83,9 @@ func main() {
 		versionID := fs.String("version", "", "optional explicit dataset version ID")
 		verify := fs.Bool("verify", true, "run Clinical Verification Gate before publishing")
 		publish := fs.Bool("publish", true, "atomically promote dataset version to active")
-		_ = fs.Parse(os.Args[2:])
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
 
 		summary, err := etl.RunSeed(ctx, pool, etl.SeedOptions{
 			SeedPath:         *seedPath,
@@ -92,8 +99,7 @@ func main() {
 			Publish:          *publish,
 		})
 		if err != nil {
-			logger.Error("seed failed", "error", err)
-			os.Exit(1)
+			return fmt.Errorf("seed failed: %w", err)
 		}
 		logger.Info("seed completed",
 			"dataset_version", summary.VersionID,
@@ -107,48 +113,50 @@ func main() {
 			"verified_checks", summary.VerifiedChecks,
 			"published", summary.Published,
 		)
+		return nil
 
 	case "verify":
-		fs := flag.NewFlagSet("verify", flag.ExitOnError)
+		fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 		versionID := fs.String("version", "", "dataset version ID to verify (defaults to active)")
-		_ = fs.Parse(os.Args[2:])
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
 
 		q := sqlcgen.New(pool)
 		ver := *versionID
 		if ver == "" {
 			dv, err := q.GetActiveDatasetVersion(ctx)
 			if err != nil {
-				logger.Error("failed to resolve active dataset version", "error", err)
-				os.Exit(1)
+				return fmt.Errorf("resolve active dataset version: %w", err)
 			}
 			ver = dv.VersionID
 		}
 		report, err := etl.VerifySnapshot(ctx, q, ver)
 		if err != nil {
-			logger.Error("verification gate failed", "dataset_version", ver, "error", err)
-			os.Exit(1)
+			return fmt.Errorf("verification gate failed for %s: %w", ver, err)
 		}
 		logger.Info("clinical verification gate passed",
 			"dataset_version", report.VersionID,
 			"checks_passed", report.ChecksPassed,
 			"checks", report.Checks,
 		)
+		return nil
 
 	case "create-key":
-		fs := flag.NewFlagSet("create-key", flag.ExitOnError)
+		fs := flag.NewFlagSet("create-key", flag.ContinueOnError)
 		owner := fs.String("owner", "local-dev", "owner label for the API key")
 		tierRaw := fs.String("tier", "developer", "rate-limit tier (free|developer|enterprise)")
-		_ = fs.Parse(os.Args[2:])
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
 
 		tier, err := auth.ParseTier(*tierRaw)
 		if err != nil {
-			logger.Error("invalid tier", "error", err)
-			os.Exit(1)
+			return fmt.Errorf("invalid tier: %w", err)
 		}
 		gk, err := auth.GenerateKey()
 		if err != nil {
-			logger.Error("generate key failed", "error", err)
-			os.Exit(1)
+			return fmt.Errorf("generate key: %w", err)
 		}
 		q := sqlcgen.New(pool)
 		if err := q.InsertAPIKey(ctx, sqlcgen.InsertAPIKeyParams{
@@ -158,8 +166,7 @@ func main() {
 			OwnerName: *owner,
 			Tier:      string(tier),
 		}); err != nil {
-			logger.Error("insert api key failed", "error", err)
-			os.Exit(1)
+			return fmt.Errorf("insert api key: %w", err)
 		}
 		logger.Info("api key created (store plaintext securely; shown once)",
 			"key_id", gk.KeyID.String(),
@@ -168,9 +175,9 @@ func main() {
 			"tier", string(tier),
 		)
 		fmt.Println(gk.Plaintext)
+		return nil
 
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command %q (expected migrate, seed, or create-key)\n", os.Args[1])
-		os.Exit(1)
+		return fmt.Errorf("unknown command %q (expected migrate, seed, verify, create-key, or fetch-dpd)", args[0])
 	}
 }

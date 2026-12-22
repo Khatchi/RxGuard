@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: true
+
+      - name: Vet & Build
+        run: |
+          go vet ./...
+          go build ./...
+
+      - name: Unit & Clinical Golden Tests
+        run: go test -race -count=1 -v ./...
+
+      - name: Verify sqlc generated code is up to date
+        run: |
+          go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+          sqlc vet
+          sqlc generate
+          git diff --exit-code internal/infra/postgres/sqlcgen
+
+      - name: Security Vulnerability Check (govulncheck)
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: latest
+
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: rxguard
+          POSTGRES_PASSWORD: rxguard_ci
+          POSTGRES_DB: rxguard
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: true
+
+      - name: Run Live Integration Suite (PostgreSQL 16 + Redis 7)
+        env:
+          DATABASE_URL: postgres://rxguard:rxguard_ci@localhost:5432/rxguard?sslmode=disable
+          REDIS_URL: redis://localhost:6379/0
+        run: go test -tags=integration -race -count=1 -v ./tests/integration/...
