@@ -130,7 +130,7 @@ curl -sS -X POST http://localhost:8080/v1/cds/regimen-review \
 
 ### Testing & Verification
 ```bash
-make test              # Race-checked unit & pharmacist golden clinical tests (11 packages)
+make test              # Race-checked unit & pharmacist golden clinical tests
 make test-integration  # End-to-end suite against live PostgreSQL 16 + Redis 7
 make verify            # Standalone 7-check ETL Clinical Verification Gate
 make bench             # Pure-Go CDS engine benchmarks

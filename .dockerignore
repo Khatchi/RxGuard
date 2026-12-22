@@ -1,0 +1,34 @@
+# Git & GitHub metadata
+.git
+.gitignore
+.github
+
+# Local environment & secrets (never bake into image build context)
+.env
+.env.*
+
+# Documentation, tests & dev tooling
+docs/
+tests/
+README.md
+Makefile
+.golangci.yml
+sqlc.yaml
+
+# Local binaries, coverage & raw bulk datasets
+bin/
+dist/
+*.exe
+*.out
+coverage.out
+data/raw/
+*.rrf
+*.RRF
+*.zip
+*.tar.gz
+
+# Editor & OS files
+.DS_Store
+.idea/
+.vscode/
+*.swp
