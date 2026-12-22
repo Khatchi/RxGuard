@@ -27,7 +27,7 @@ jobs:
 
       - name: Verify sqlc generated code is up to date
         run: |
-          go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.30.0
+          go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
           sqlc vet
           sqlc generate
           git diff --exit-code internal/infra/postgres/sqlcgen
