@@ -49,7 +49,6 @@ func NewRouter(svc *app.Service, logger *slog.Logger, opts RouterOptions) http.H
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Timeout(30 * time.Second))
 	if opts.EnableTracing {
@@ -143,8 +142,8 @@ func (s *Server) handleGetCurrentDataset(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleSearchDrugs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	offset, _ := strconv.Atoi(q.Get("offset"))
+	limit, _ := strconv.ParseInt(q.Get("limit"), 10, 32)
+	offset, _ := strconv.ParseInt(q.Get("offset"), 10, 32)
 
 	res, err := s.svc.SearchDrugs(r.Context(), app.SearchParams{
 		Query:       q.Get("q"),

@@ -37,7 +37,7 @@ func NewPool(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 // RunMigrations applies all embedded declarative SQL migrations via goose.
 func RunMigrations(ctx context.Context, pool *pgxpool.Pool) error {
 	sqlDB := stdlib.OpenDBFromPool(pool)
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 
 	goose.SetBaseFS(migrations.FS)
 	if err := goose.SetDialect("postgres"); err != nil {

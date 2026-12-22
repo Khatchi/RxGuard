@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -31,11 +32,17 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
 
+	if err := run(logger); err != nil {
+		logger.Error("rxguard-api exited with error", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(logger *slog.Logger) error {
 	port := getEnv("PORT", "8080")
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
-		logger.Error("DATABASE_URL is required")
-		os.Exit(1)
+		return errors.New("DATABASE_URL is required")
 	}
 	redisURL := getEnv("REDIS_URL", "redis://localhost:6380/0")
 	disableAuth := strings.EqualFold(getEnv("AUTH_DISABLED", "false"), "true")
@@ -45,8 +52,7 @@ func main() {
 
 	pool, err := postgres.NewPool(ctx, dbURL)
 	if err != nil {
-		logger.Error("postgres connection failed", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("postgres connection failed: %w", err)
 	}
 	defer pool.Close()
 
@@ -56,7 +62,7 @@ func main() {
 
 	if opt, err := redis.ParseURL(redisURL); err == nil {
 		rdb := redis.NewClient(opt)
-		defer rdb.Close()
+		defer func() { _ = rdb.Close() }()
 		if err := rdb.Ping(ctx).Err(); err != nil {
 			logger.Warn("redis unavailable at startup; continuing without cache/ratelimit", "error", err)
 		} else {
@@ -109,26 +115,31 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 
+	errCh := make(chan error, 1)
 	go func() {
 		logger.Info("rxguard-api listening", "addr", srv.Addr, "auth_enabled", !disableAuth)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("http server failed", "error", err)
-			os.Exit(1)
+			errCh <- err
 		}
 	}()
 
 	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	<-sigCtx.Done()
+
+	select {
+	case err := <-errCh:
+		return fmt.Errorf("http server failed: %w", err)
+	case <-sigCtx.Done():
+	}
 
 	logger.Info("shutting down rxguard-api...")
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		logger.Error("forced shutdown", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("forced shutdown: %w", err)
 	}
 	logger.Info("rxguard-api exited cleanly")
+	return nil
 }
 
 func getEnv(key, fallback string) string {

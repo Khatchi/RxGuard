@@ -195,7 +195,7 @@ func (s *Service) CheckAllergies(ctx context.Context, req AllergyCheckRequest) (
 	if err != nil {
 		return nil, err
 	}
-	unmapped := append(medUnmapped, alUnmapped...)
+	unmapped := slices.Concat(medUnmapped, alUnmapped)
 
 	_, r1BySub, err := s.batchLoadClasses(ctx, meds, als)
 	if err != nil {
@@ -293,7 +293,7 @@ func (s *Service) ReviewRegimen(ctx context.Context, req RegimenReviewRequest) (
 	if err != nil {
 		return nil, err
 	}
-	unmapped := append(medUnmapped, alUnmapped...)
+	unmapped := slices.Concat(medUnmapped, alUnmapped)
 
 	atcBySub, r1BySub, err := s.batchLoadClasses(ctx, meds, als)
 	if err != nil {

@@ -275,7 +275,7 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 	if err != nil {
 		return nil, fmt.Errorf("begin tx: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	q := sqlcgen.New(tx)
 
