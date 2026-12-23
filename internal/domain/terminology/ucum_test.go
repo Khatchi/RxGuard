@@ -65,3 +65,20 @@ func TestNormalizeRoute(t *testing.T) {
 		t.Fatalf("got %q, want UNKNOWN", got)
 	}
 }
+
+func TestNormalizeDosageFormFamily(t *testing.T) {
+	cases := map[string]string{
+		"TABLET, FILM COATED": "TABLET",
+		"Film-coated tablet":  "TABLET",
+		"Oral tablet":         "TABLET",
+		"CAPSULE, DELAYED":    "CAPSULE",
+		"Topical Gel":         "GEL",
+		"Solution for infusion": "SOLUTION",
+		"":                    "UNKNOWN",
+	}
+	for in, want := range cases {
+		if got := NormalizeDosageFormFamily(in); got != want {
+			t.Fatalf("NormalizeDosageFormFamily(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

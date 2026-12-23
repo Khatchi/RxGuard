@@ -215,3 +215,44 @@ func NormalizeRoute(raw string) string {
 		return strings.ReplaceAll(upper, " ", "_")
 	}
 }
+
+// NormalizeDosageFormFamily maps regional dosage-form strings (e.g. "TABLET, FILM COATED",
+// "Film-coated tablet", "Oral tablet") to a shared coarse form family for cross-border reconciliation.
+func NormalizeDosageFormFamily(raw string) string {
+	upper := strings.ToUpper(strings.TrimSpace(raw))
+	if upper == "" {
+		return "UNKNOWN"
+	}
+	switch {
+	case strings.Contains(upper, "TABLET"), strings.Contains(upper, "CAPLET"):
+		return "TABLET"
+	case strings.Contains(upper, "CAPSULE"):
+		return "CAPSULE"
+	case strings.Contains(upper, "SUSPENSION"):
+		return "SUSPENSION"
+	case strings.Contains(upper, "SOLUTION"), strings.Contains(upper, "ELIXIR"), strings.Contains(upper, "SYRUP"):
+		return "SOLUTION"
+	case strings.Contains(upper, "INJECT"), strings.Contains(upper, "INFUSION"), strings.Contains(upper, "POWDER FOR"):
+		return "INJECTION"
+	case strings.Contains(upper, "CREAM"):
+		return "CREAM"
+	case strings.Contains(upper, "OINTMENT"):
+		return "OINTMENT"
+	case strings.Contains(upper, "GEL"):
+		return "GEL"
+	case strings.Contains(upper, "PATCH"):
+		return "PATCH"
+	case strings.Contains(upper, "INHAL"), strings.Contains(upper, "AEROSOL"):
+		return "INHALER"
+	case strings.Contains(upper, "SPRAY"):
+		return "SPRAY"
+	case strings.Contains(upper, "SUPPOSITORY"):
+		return "SUPPOSITORY"
+	case strings.Contains(upper, "DROPS"):
+		return "DROPS"
+	case strings.Contains(upper, "POWDER"):
+		return "POWDER"
+	default:
+		return strings.ReplaceAll(upper, " ", "_")
+	}
+}

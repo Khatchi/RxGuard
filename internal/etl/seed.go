@@ -202,13 +202,14 @@ type SeedSummary struct {
 }
 
 type curatedSeedState struct {
-	versionID    string
-	classKeyToID map[string]uuid.UUID
-	uniiToID     map[string]uuid.UUID
-	innToID      map[string]uuid.UUID
-	rxcuiToID    map[string]uuid.UUID
-	seenExtCodes map[string]struct{}
-	summary      SeedSummary
+	versionID          string
+	classKeyToID       map[string]uuid.UUID
+	uniiToID           map[string]uuid.UUID
+	innToID            map[string]uuid.UUID
+	rxcuiToID          map[string]uuid.UUID
+	crossBorderKeyToID map[string]uuid.UUID
+	seenExtCodes       map[string]struct{}
+	summary            SeedSummary
 }
 
 func extCodeDedupKey(sys, val, entityType string, entityID uuid.UUID) string {
@@ -486,6 +487,7 @@ func seedCuratedIntoTx(ctx context.Context, q *sqlcgen.Queries, opts SeedOptions
 	// 4. Insert clinical drugs, M:N ingredients, marketed products & packages
 	productsCount := 0
 	rxcuiToID := make(map[string]uuid.UUID, len(seed.ClinicalDrugs))
+	crossBorderKeyToID := make(map[string]uuid.UUID, len(seed.ClinicalDrugs))
 	for _, cd := range seed.ClinicalDrugs {
 		cdID := deterministicUUID(versionID, "clinical_drug", cd.RxCUI)
 		rxcuiToID[cd.RxCUI] = cdID
@@ -508,6 +510,7 @@ func seedCuratedIntoTx(ctx context.Context, q *sqlcgen.Queries, opts SeedOptions
 			return nil, fmt.Errorf("insert RXNORM crosswalk %s: %w", cd.RxCUI, err)
 		}
 
+		var cbParts []string
 		for _, ing := range cd.Ingredients {
 			sid, ok := uniiToID[ing.SubstanceUNII]
 			if !ok {
@@ -548,6 +551,14 @@ func seedCuratedIntoTx(ctx context.Context, q *sqlcgen.Queries, opts SeedOptions
 			}); err != nil {
 				return nil, fmt.Errorf("insert ingredient for %s: %w", cd.CanonicalName, err)
 			}
+			cbParts = append(cbParts, fmt.Sprintf("%s=%s:%s/%s:%s",
+				sid.String(),
+				numVal.String(), terminology.NormalizeUCUMUnit(ing.NumeratorUCUM),
+				denVal.String(), terminology.NormalizeUCUMUnit(denUCUM),
+			))
+		}
+		if len(cbParts) > 0 {
+			crossBorderKeyToID[buildCrossBorderKey(cbParts, cd.DosageForm, cd.Route)] = cdID
 		}
 
 		for _, p := range cd.Products {
@@ -769,12 +780,13 @@ func seedCuratedIntoTx(ctx context.Context, q *sqlcgen.Queries, opts SeedOptions
 	}
 
 	return &curatedSeedState{
-		versionID:    versionID,
-		classKeyToID: classKeyToID,
-		uniiToID:     uniiToID,
-		innToID:      innToID,
-		rxcuiToID:    rxcuiToID,
-		seenExtCodes: seenExtCodes,
+		versionID:          versionID,
+		classKeyToID:       classKeyToID,
+		uniiToID:           uniiToID,
+		innToID:            innToID,
+		rxcuiToID:          rxcuiToID,
+		crossBorderKeyToID: crossBorderKeyToID,
+		seenExtCodes:       seenExtCodes,
 		summary: SeedSummary{
 			VersionID:        versionID,
 			SubstancesCount:  len(seed.Substances),

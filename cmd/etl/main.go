@@ -30,7 +30,7 @@ func main() {
 
 func run(logger *slog.Logger, args []string) error {
 	if len(args) < 1 {
-		return errors.New("usage: etl <migrate|seed|ingest-us|verify|prune|create-key|fetch-dpd> [flags]")
+		return errors.New("usage: etl <migrate|seed|ingest-us|ingest-global|verify|prune|create-key|fetch-dpd> [flags]")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -116,15 +116,18 @@ func run(logger *slog.Logger, args []string) error {
 		)
 		return nil
 
-	case "ingest-us":
-		fs := flag.NewFlagSet("ingest-us", flag.ContinueOnError)
+	case "ingest-us", "ingest-global":
+		fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 		ndcPath := fs.String("openfda-ndc", "", "path to openFDA NDC bulk .json or .json.zip")
 		downloadNDC := fs.Bool("download-ndc", false, "download latest openFDA NDC bulk archive into data/raw/ if --openfda-ndc is not set")
 		uniiPath := fs.String("unii", "", "optional path to FDA SRS UNII .txt/.tsv/.zip archive")
 		labelsPath := fs.String("labels", "", "optional path to openFDA Drug Labels .json/.json.zip archive")
 		rxnormDir := fs.String("rxnorm-dir", "", "optional directory containing public non-restricted RXNCONSO.RRF")
+		canadaDPDBulk := fs.String("canada-dpd-bulk", "", "optional path to Health Canada DPD bulk directory or allfiles.zip")
+		nhsDMDPath := fs.String("nhs-dmd", "", "optional path to UK NHS dm+d XML directory or zip archive")
+		emaPath := fs.String("ema-medicines", "", "optional path to EU EMA medicines CSV/TSV/ZIP extract")
 		rejectsPath := fs.String("rejects", "data/raw/etl_rejects.jsonl", "optional JSONL quarantine file for rejected records")
-		limit := fs.Int("limit", 0, "optional max openFDA NDC records to stream (0 = all)")
+		limit := fs.Int("limit", 0, "optional max records to stream per source (0 = all)")
 		seedPath := fs.String("seed-file", "data/seed/clinical_seed.yaml", "path to curated overlay seed YAML")
 		ddiPath := fs.String("ddi-file", "data/clinical_rules/ddi/high_priority.yaml", "path to DDI rules YAML")
 		dosingPath := fs.String("dosing-file", "data/clinical_rules/dosing/renal_and_high_alert.yaml", "path to dosing rules YAML")
@@ -154,11 +157,14 @@ func run(logger *slog.Logger, args []string) error {
 		ingestCtx, ingestCancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer ingestCancel()
 
-		res, err := etl.RunIngestUS(ingestCtx, pool, etl.IngestUSOptions{
+		res, err := etl.RunIngestGlobal(ingestCtx, pool, etl.IngestUSOptions{
 			OpenFDANDCPath:    ndcFile,
 			FDAUNIIPath:       *uniiPath,
 			OpenFDALabelsPath: *labelsPath,
 			RxNormDir:         *rxnormDir,
+			CanadaDPDBulkPath: *canadaDPDBulk,
+			NHSDMDPath:        *nhsDMDPath,
+			EMAMedicinesPath:  *emaPath,
 			RejectsPath:       *rejectsPath,
 			Limit:             *limit,
 			OverlaySeed: etl.SeedOptions{
@@ -174,9 +180,10 @@ func run(logger *slog.Logger, args []string) error {
 			Publish:   *publish,
 		})
 		if err != nil {
-			return fmt.Errorf("ingest-us failed: %w", err)
+			return fmt.Errorf("%s failed: %w", args[0], err)
 		}
-		logger.Info("ingest-us completed",
+		logger.Info("bulk ingest completed",
+			"command", args[0],
 			"dataset_version", res.VersionID,
 			"records_scanned", res.RecordsScanned,
 			"records_rejected", res.RecordsRejected,
@@ -185,6 +192,7 @@ func run(logger *slog.Logger, args []string) error {
 			"bulk_clinical_drugs", res.BulkClinicalDrugs,
 			"bulk_products_added", res.BulkProductsAdded,
 			"bulk_packages_added", res.BulkPackagesAdded,
+			"region_stats", res.RegionStats,
 			"verified_checks", res.VerifiedChecks,
 			"published", res.Published,
 		)
@@ -271,6 +279,6 @@ func run(logger *slog.Logger, args []string) error {
 		return nil
 
 	default:
-		return fmt.Errorf("unknown command %q (expected migrate, seed, ingest-us, verify, prune, create-key, or fetch-dpd)", args[0])
+		return fmt.Errorf("unknown command %q (expected migrate, seed, ingest-us, ingest-global, verify, prune, create-key, or fetch-dpd)", args[0])
 	}
 }
