@@ -3,7 +3,6 @@ package sources
 import (
 	"archive/zip"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -52,11 +51,11 @@ func TestStreamOpenFDANDC_JSONAndZipAndLimit(t *testing.T) {
 	}
 
 	// Verify .json.zip streaming + --limit=1 enforcement.
-	zipPath := filepath.Join(t.TempDir(), "ndc.json.zip")
-	zf, err := os.Create(zipPath)
+	zf, err := os.CreateTemp(t.TempDir(), "ndc-*.json.zip")
 	if err != nil {
 		t.Fatal(err)
 	}
+	zipPath := zf.Name()
 	zw := zip.NewWriter(zf)
 	w, err := zw.Create("drug-ndc-0001-of-0001.json")
 	if err != nil {

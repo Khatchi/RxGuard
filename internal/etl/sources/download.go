@@ -37,11 +37,11 @@ func DownloadFile(ctx context.Context, rawURL, destPath string, httpClient *http
 		return 0, fmt.Errorf("download %s returned HTTP %d", rawURL, resp.StatusCode)
 	}
 
-	tmpPath := cleanDest + ".part"
-	out, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	out, err := os.CreateTemp(filepath.Dir(cleanDest), ".rxguard-dl-*.part")
 	if err != nil {
-		return 0, fmt.Errorf("create temp file %s: %w", tmpPath, err)
+		return 0, fmt.Errorf("create temp file in %s: %w", filepath.Dir(cleanDest), err)
 	}
+	tmpPath := out.Name()
 
 	n, copyErr := io.Copy(out, resp.Body)
 	closeErr := out.Close()

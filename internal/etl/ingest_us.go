@@ -360,15 +360,19 @@ func RunIngestUS(ctx context.Context, pool *pgxpool.Pool, opts IngestUSOptions) 
 		}
 		parsed := make([]parsedIng, 0, len(rec.ActiveIngredients))
 		seenIngSubs := map[uuid.UUID]struct{}{}
+		rejected := false
 		for i, ing := range rec.ActiveIngredients {
 			if strings.TrimSpace(ing.Name) == "" {
 				recordReject(rec.ProductNDC, rec.BrandName, "empty_ingredient_name", "")
-				return nil
+				rejected = true
+				break
 			}
-			st, err := terminology.ParseStrength(ing.Strength)
-			if err != nil {
-				recordReject(rec.ProductNDC, rec.BrandName, "invalid_strength", fmt.Sprintf("%s: %s", ing.Name, ing.Strength))
-				return nil
+			st, parseErr := terminology.ParseStrength(ing.Strength)
+			if parseErr != nil {
+				// Quarantine malformed/out-of-range strengths and continue streaming remaining records.
+				recordReject(rec.ProductNDC, rec.BrandName, "invalid_strength", fmt.Sprintf("%s: %s (%v)", ing.Name, ing.Strength, parseErr))
+				rejected = true
+				break
 			}
 			candUNII := ""
 			if len(rec.ActiveIngredients) == 1 && len(rec.OpenFDA.UNII) == 1 {
@@ -386,6 +390,9 @@ func RunIngestUS(ctx context.Context, pool *pgxpool.Pool, opts IngestUSOptions) 
 				name:     ing.Name,
 				strength: st,
 			})
+		}
+		if rejected {
+			return nil
 		}
 		if len(parsed) == 0 {
 			recordReject(rec.ProductNDC, rec.BrandName, "no_valid_ingredients", "")
