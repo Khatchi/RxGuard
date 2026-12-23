@@ -52,20 +52,17 @@ func TestRxGuardEndToEnd(t *testing.T) {
 
 	root := repoRoot(t)
 	summary, err := etl.RunSeed(ctx, pool, etl.SeedOptions{
-		SeedPath:         filepath.Join(root, "data/seed/clinical_seed.yaml"),
-		DDIRulesPath:     filepath.Join(root, "data/clinical_rules/ddi/high_priority.yaml"),
-		DosingRulesPath:  filepath.Join(root, "data/clinical_rules/dosing/renal_and_high_alert.yaml"),
-		AllergyRulesPath: filepath.Join(root, "data/clinical_rules/allergy/beta_lactam_r1.yaml"),
-		PGxRulesPath:     filepath.Join(root, "data/clinical_rules/pgx/cpic_level_a.yaml"),
-		CanadaDPDPath:    filepath.Join(root, "data/seed/health_canada_dpd.yaml"),
-		Verify:           true,
-		Publish:          true,
+		SeedPath:      filepath.Join(root, "data/seed/clinical_seed.yaml"),
+		RulesDir:      filepath.Join(root, "data/clinical_rules"),
+		CanadaDPDPath: filepath.Join(root, "data/seed/health_canada_dpd.yaml"),
+		Verify:        true,
+		Publish:       true,
 	})
 	if err != nil {
 		t.Fatalf("verified seed ETL failed: %v", err)
 	}
-	if summary.VerifiedChecks != 7 || !summary.Published {
-		t.Fatalf("expected 7 verified checks and published=true, got %+v", summary)
+	if summary.VerifiedChecks != 25 || !summary.Published {
+		t.Fatalf("expected 25 verified checks and published=true, got %+v", summary)
 	}
 
 	opt, err := redis.ParseURL(redisURL)
@@ -216,7 +213,7 @@ func TestRxGuardEndToEnd(t *testing.T) {
 	if !parsed.IncompleteEvaluation || len(parsed.UnmappedInputs) != 1 {
 		t.Fatalf("expected incomplete_evaluation=true with 1 unmapped input, got %+v", parsed)
 	}
-	if parsed.Summary.InteractionCount != 1 || parsed.Summary.DosingAlertCount != 2 || parsed.Summary.AllergyAlertCnt != 1 || parsed.Summary.PGxAlertCount != 1 {
+	if parsed.Summary.InteractionCount != 1 || parsed.Summary.DosingAlertCount != 2 || parsed.Summary.AllergyAlertCnt != 1 || parsed.Summary.PGxAlertCount != 2 {
 		t.Fatalf("unexpected regimen summary: %+v", parsed.Summary)
 	}
 	if parsed.AllergyAlerts[0].Mechanism != "SEVERE_DELAYED_CLASS_ESCALATION" {
@@ -420,6 +417,14 @@ func TestRxGuardEndToEnd(t *testing.T) {
 			"openfda":{"rxcui":["617312"],"unii":["48A5M73Z4Q"]}
 		},
 		{
+			"product_ndc":"0069-3060","generic_name":"AZITHROMYCIN","brand_name":"ZITHROMAX",
+			"dosage_form":"TABLET","route":["ORAL"],"labeler_name":"Pfizer",
+			"marketing_category":"NDA","product_type":"HUMAN PRESCRIPTION DRUG","finished":true,
+			"active_ingredients":[{"name":"AZITHROMYCIN","strength":"250 mg/1"}],
+			"packaging":[{"package_ndc":"0069-3060-75","description":"6 TABLET in 1 BLISTER PACK"}],
+			"openfda":{"rxcui":["308460"],"unii":["J2KLZ20U1M"]}
+		},
+		{
 			"product_ndc":"9999-0001","brand_name":"Bulk API Powder","product_type":"BULK INGREDIENT","finished":false
 		}
 	]}`
@@ -492,12 +497,9 @@ func TestRxGuardEndToEnd(t *testing.T) {
 		EMAMedicinesPath:  emaFile,
 		RejectsPath:       rejectsFile,
 		OverlaySeed: etl.SeedOptions{
-			SeedPath:         filepath.Join(root, "data/seed/clinical_seed.yaml"),
-			DDIRulesPath:     filepath.Join(root, "data/clinical_rules/ddi/high_priority.yaml"),
-			DosingRulesPath:  filepath.Join(root, "data/clinical_rules/dosing/renal_and_high_alert.yaml"),
-			AllergyRulesPath: filepath.Join(root, "data/clinical_rules/allergy/beta_lactam_r1.yaml"),
-			PGxRulesPath:     filepath.Join(root, "data/clinical_rules/pgx/cpic_level_a.yaml"),
-			CanadaDPDPath:    filepath.Join(root, "data/seed/health_canada_dpd.yaml"),
+			SeedPath:      filepath.Join(root, "data/seed/clinical_seed.yaml"),
+			RulesDir:      filepath.Join(root, "data/clinical_rules"),
+			CanadaDPDPath: filepath.Join(root, "data/seed/health_canada_dpd.yaml"),
 		},
 		Verify:  true,
 		Publish: true,
@@ -505,8 +507,8 @@ func TestRxGuardEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunIngestGlobal failed: %v", err)
 	}
-	if ingestRes.RecordsScanned != 3 || ingestRes.RecordsRejected != 1 || ingestRes.BulkClinicalDrugs != 1 || ingestRes.BulkProductsAdded != 5 || ingestRes.VerifiedChecks != 7 {
-		t.Fatalf("unexpected RunIngestGlobal summary (want 1 reconciled drug across 5 US/CA/GB/EU products): %+v", ingestRes)
+	if ingestRes.RecordsScanned != 4 || ingestRes.RecordsRejected != 1 || ingestRes.BulkClinicalDrugs != 2 || ingestRes.BulkProductsAdded != 6 || ingestRes.VerifiedChecks != 25 {
+		t.Fatalf("unexpected RunIngestGlobal summary (want 2 bulk drugs across 6 products and 25 checks): %+v", ingestRes)
 	}
 	if ingestRes.RegionStats["canada_dpd"].MatchedToCanonical != 1 || ingestRes.RegionStats["nhs_dmd"].MatchedToCanonical != 1 || ingestRes.RegionStats["ema_medicines"].MatchedToCanonical != 1 {
 		t.Fatalf("expected CA, GB, and EU to reconcile onto canonical Atorvastatin drug: %+v", ingestRes.RegionStats)
@@ -554,8 +556,9 @@ func TestRxGuardEndToEnd(t *testing.T) {
 		t.Fatalf("expected FDA SPL monograph attached to Lipitor product: %+v", atorvaDetail.Products)
 	}
 
+	// Verify bulk Atorvastatin automatically bound expanded SLCO1B1 PGx rule (partial coverage) while uncurated Azithromycin remains catalog_only.
 	rBulkCDS, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/cds/regimen-review",
-		bytes.NewBufferString(`{"medications":[{"system":"NDC","code":"0071-0155-23"},{"system":"RXNORM","code":"860975"}]}`))
+		bytes.NewBufferString(`{"medications":[{"system":"NDC","code":"0071-0155-23"},{"system":"NDC","code":"0069-3060-75"},{"system":"RXNORM","code":"860975"}],"genotypes":[{"gene":"SLCO1B1","phenotype":"PF"}]}`))
 	rBulkCDS.Header.Set("Content-Type", "application/json")
 	rBulkCDS.Header.Set("X-API-Key", devKey.Plaintext)
 	resBulkCDS, err := http.DefaultClient.Do(rBulkCDS)
@@ -565,8 +568,8 @@ func TestRxGuardEndToEnd(t *testing.T) {
 	var bulkCDSParsed app.RegimenReviewResponse
 	_ = json.NewDecoder(resBulkCDS.Body).Decode(&bulkCDSParsed)
 	resBulkCDS.Body.Close()
-	if resBulkCDS.StatusCode != http.StatusOK || !bulkCDSParsed.IncompleteEvaluation || bulkCDSParsed.CoverageSummary.ScreenedCount != 1 || bulkCDSParsed.CoverageSummary.CatalogOnlyCount != 1 {
-		t.Fatalf("expected 1 screened + 1 catalog_only in bulk CDS review, got status=%d resp=%+v", resBulkCDS.StatusCode, bulkCDSParsed)
+	if resBulkCDS.StatusCode != http.StatusOK || !bulkCDSParsed.IncompleteEvaluation || bulkCDSParsed.CoverageSummary.ScreenedCount != 1 || bulkCDSParsed.CoverageSummary.PartialCount != 1 || bulkCDSParsed.CoverageSummary.CatalogOnlyCount != 1 || len(bulkCDSParsed.PGxAlerts) != 1 {
+		t.Fatalf("expected 1 screened + 1 partial (Atorvastatin PGx alert) + 1 catalog_only (Azithromycin), got status=%d resp=%+v", resBulkCDS.StatusCode, bulkCDSParsed)
 	}
 }
 

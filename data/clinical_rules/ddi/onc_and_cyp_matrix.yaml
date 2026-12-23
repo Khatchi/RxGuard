@@ -1,0 +1,257 @@
+schema_version: "1.0"
+rules:
+  - rule_id: "DDI-CYP3A4-CLARITHROMYCIN-AMLODIPINE"
+    rule_kind: "pair"
+    severity: "major"
+    evidence_level: "established"
+    mechanism_category: "PK_CYP3A4_INHIBITION"
+    directionality: "directed"
+    match_spec:
+      precipitant:
+        type: "substance_unii"
+        values: ["H1250JIK0A"] # Clarithromycin
+        routes: ["ORAL", "INTRAVENOUS"]
+      object:
+        type: "substance_unii"
+        values: ["1J444QC288"] # Amlodipine
+        routes: ["ORAL"]
+    clinical_effects: >
+      Strong CYP3A4 inhibition by clarithromycin increases systemic amlodipine exposure, elevating risk
+      of severe hypotension, acute kidney injury, and hospitalization in older adults.
+    management: >
+      Prefer a non-CYP3A4 macrolide (e.g., azithromycin) when treating patients on calcium channel blockers;
+      if concurrent therapy is necessary, monitor blood pressure and renal function closely.
+    citations:
+      - source: "JAMA"
+        title: "Clarithromycin coprescription with calcium-channel blockers and risk of acute kidney injury"
+        pmid: "24217371"
+
+  - rule_id: "DDI-CYP3A4-FLUCONAZOLE-SIMVASTATIN"
+    rule_kind: "pair"
+    severity: "major"
+    evidence_level: "established"
+    mechanism_category: "PK_CYP3A4_INHIBITION"
+    directionality: "directed"
+    match_spec:
+      precipitant:
+        type: "substance_unii"
+        values: ["8VZV102JFY"] # Fluconazole
+        routes: ["ORAL", "INTRAVENOUS"]
+      object:
+        type: "substance_unii"
+        values: ["AGG2FN16EV"] # Simvastatin
+        routes: ["ORAL"]
+    clinical_effects: >
+      Fluconazole inhibits CYP3A4-mediated metabolism of simvastatin, raising systemic exposure and risk
+      of myopathy and rhabdomyolysis.
+    management: >
+      Temporarily hold simvastatin during systemic fluconazole courses or transition to a non-CYP3A4 statin
+      (pravastatin or rosuvastatin); monitor for muscle pain and elevated CK.
+    citations:
+      - source: "FDA DailyMed SPL"
+        title: "Simvastatin Prescribing Information - CYP3A4 Inhibitors"
+        url: "https://dailymed.nlm.nih.gov/"
+
+  - rule_id: "DDI-CYP3A4-CLARITHROMYCIN-WARFARIN"
+    rule_kind: "pair"
+    severity: "major"
+    evidence_level: "established"
+    mechanism_category: "PK_CYP3A4_AND_MICROBIOME"
+    directionality: "directed"
+    match_spec:
+      precipitant:
+        type: "substance_unii"
+        values: ["H1250JIK0A"] # Clarithromycin
+        routes: ["ORAL", "INTRAVENOUS"]
+      object:
+        type: "substance_unii"
+        values: ["5Q7ZVV76EI"] # Warfarin
+        routes: ["ORAL"]
+    clinical_effects: >
+      Clarithromycin inhibits R-warfarin metabolism via CYP3A4 and alters vitamin K-producing gut flora,
+      significantly raising INR and major bleeding risk.
+    management: >
+      Monitor INR within 3-5 days of starting clarithromycin and adjust warfarin dose preemptively if needed,
+      or select an antibiotic with lower warfarin interaction potential.
+    citations:
+      - source: "FDA DailyMed SPL"
+        title: "Clarithromycin Prescribing Information - Warfarin"
+        url: "https://dailymed.nlm.nih.gov/"
+
+  - rule_id: "DDI-QT-CLARITHROMYCIN-FLUCONAZOLE"
+    rule_kind: "pair"
+    severity: "major"
+    evidence_level: "established"
+    mechanism_category: "PD_QT_PROLONGATION"
+    directionality: "symmetric"
+    match_spec:
+      precipitant:
+        type: "substance_unii"
+        values: ["H1250JIK0A"] # Clarithromycin
+        routes: ["ORAL", "INTRAVENOUS"]
+      object:
+        type: "substance_unii"
+        values: ["8VZV102JFY"] # Fluconazole
+        routes: ["ORAL", "INTRAVENOUS"]
+    clinical_effects: >
+      Both clarithromycin and fluconazole prolong the QTc interval (CredibleMeds Known Risk), creating
+      additive risk of Torsades de Pointes and sudden cardiac arrhythmia.
+    management: >
+      Avoid concurrent use when possible; if clinically unavoidable, obtain baseline and follow-up ECG
+      and correct hypokalemia/hypomagnesemia.
+    citations:
+      - source: "CredibleMeds QTdrugs"
+        title: "QTdrugs Lists - Drugs with Known Risk of Torsades de Pointes"
+        url: "https://crediblemeds.org/"
+
+  - rule_id: "DDI-CYP3A4-CLARITHROMYCIN-ATORVASTATIN"
+    rule_kind: "pair"
+    severity: "major"
+    evidence_level: "established"
+    mechanism_category: "PK_CYP3A4_INHIBITION"
+    directionality: "directed"
+    match_spec:
+      precipitant:
+        type: "substance_unii"
+        values: ["H1250JIK0A"] # Clarithromycin
+        routes: ["ORAL", "INTRAVENOUS"]
+      object:
+        type: "substance_unii"
+        values: ["48A5M73Z4Q"] # Atorvastatin Calcium
+        routes: ["ORAL"]
+    clinical_effects: >
+      Clarithromycin strongly inhibits CYP3A4 and OATP1B1, increasing atorvastatin AUC >4-fold and elevating
+      risk of statin-induced myopathy and rhabdomyolysis.
+    management: >
+      Avoid doses of atorvastatin >20 mg/day with clarithromycin (or temporarily suspend atorvastatin / use azithromycin).
+    citations:
+      - source: "FDA DailyMed SPL"
+        title: "Atorvastatin Calcium Prescribing Information - Strong CYP3A4 Inhibitors"
+        url: "https://dailymed.nlm.nih.gov/"
+
+  - rule_id: "DDI-PD-CLOPIDOGREL-WARFARIN-BLEEDING"
+    rule_kind: "pair"
+    severity: "major"
+    evidence_level: "established"
+    mechanism_category: "PD_ANTITHROMBOTIC_BLEEDING"
+    directionality: "symmetric"
+    match_spec:
+      precipitant:
+        type: "substance_unii"
+        values: ["A74586SNO7"] # Clopidogrel
+        routes: ["ORAL"]
+      object:
+        type: "substance_unii"
+        values: ["5Q7ZVV76EI"] # Warfarin
+        routes: ["ORAL"]
+    clinical_effects: >
+      Combined antiplatelet (P2Y12) and vitamin K antagonist anticoagulation substantially increases risk of
+      major gastrointestinal and intracranial hemorrhage.
+    management: >
+      Verify clear dual-therapy indication and shortest necessary duration; add PPI gastroprotection
+      (prefer pantoprazole over omeprazole) and monitor INR and hemoglobin closely.
+    citations:
+      - source: "ACC/AHA Guideline"
+        title: "2020 ACC Expert Consensus Decision Pathway for Anticoagulant and Antiplatelet Therapy"
+        pmid: "33357511"
+
+  - rule_id: "DDI-PD-CLOPIDOGREL-NSAID-BLEEDING"
+    rule_kind: "class_pair"
+    severity: "major"
+    evidence_level: "established"
+    mechanism_category: "PD_BLEEDING_SYNERGY"
+    directionality: "directed"
+    match_spec:
+      precipitant:
+        type: "class_atc_prefix"
+        values: ["M01A"]
+        exclude_routes: ["TOPICAL", "OPHTHALMIC"]
+      object:
+        type: "substance_unii"
+        values: ["A74586SNO7"] # Clopidogrel
+        routes: ["ORAL"]
+    clinical_effects: >
+      Systemic NSAIDs compound P2Y12 platelet inhibition and cause gastric mucosal erosion, sharply
+      increasing risk of upper gastrointestinal bleeding.
+    management: >
+      Avoid systemic NSAIDs with clopidogrel; prefer acetaminophen or topical NSAIDs. If unavoidable,
+      co-prescribe pantoprazole for gastroprotection.
+    citations:
+      - source: "FDA DailyMed SPL"
+        title: "Clopidogrel Bisulfate Prescribing Information - NSAIDs"
+        url: "https://dailymed.nlm.nih.gov/"
+
+  - rule_id: "DDI-PD-VANCOMYCIN-NSAID-NEPHROTOXICITY"
+    rule_kind: "class_pair"
+    severity: "major"
+    evidence_level: "established"
+    mechanism_category: "PD_NEPHROTOXICITY"
+    directionality: "directed"
+    match_spec:
+      precipitant:
+        type: "class_atc_prefix"
+        values: ["M01A"]
+        exclude_routes: ["TOPICAL", "OPHTHALMIC"]
+      object:
+        type: "substance_unii"
+        values: ["6Q205EH1VU"] # Vancomycin
+        routes: ["INTRAVENOUS"]
+    clinical_effects: >
+      Systemic NSAIDs reduce renal afferent perfusion and compound IV vancomycin-associated nephrotoxicity,
+      accelerating acute kidney injury and vancomycin accumulation.
+    management: >
+      Avoid systemic NSAIDs during IV vancomycin therapy; monitor serum creatinine daily and guide vancomycin
+      dosing with AUC/MIC monitoring.
+    citations:
+      - source: "ASHP/IDSA/PIDS/SIDP Consensus Guideline"
+        title: "Therapeutic monitoring of vancomycin for serious MRSA infections (2020)"
+        pmid: "32191793"
+
+  - rule_id: "DDI-PD-ACEI-POTASSIUM-SPARING-HYPERKALEMIA"
+    rule_kind: "class_pair"
+    severity: "major"
+    evidence_level: "established"
+    mechanism_category: "PD_HYPERKALEMIA"
+    directionality: "symmetric"
+    match_spec:
+      precipitant:
+        type: "class_atc_prefix"
+        values: ["C09A", "C09B", "C09C", "C09D"]
+      object:
+        type: "class_atc_prefix"
+        values: ["C03DA", "C03DB"]
+    clinical_effects: >
+      Concurrent RAAS blockade (ACEi/ARB) and aldosterone/potassium-sparing diuretics impair renal potassium
+      excretion, creating high risk of life-threatening hyperkalemia (ONC High-Priority DDI).
+    management: >
+      Monitor serum potassium and eGFR within 1 week of initiation or dose escalation and avoid routine
+      potassium supplements unless hypokalemic.
+    citations:
+      - source: "JAMIA (ONC High-Priority DDI)"
+        title: "Establishing a high-priority drug-drug interaction list for clinical decision support"
+        pmid: "22539083"
+
+  - rule_id: "DDI-PD-SSRI-NSAID-GI-BLEEDING"
+    rule_kind: "class_pair"
+    severity: "moderate"
+    evidence_level: "established"
+    mechanism_category: "PD_BLEEDING_SYNERGY"
+    directionality: "directed"
+    match_spec:
+      precipitant:
+        type: "class_atc_prefix"
+        values: ["M01A"]
+        exclude_routes: ["TOPICAL", "OPHTHALMIC"]
+      object:
+        type: "class_atc_prefix"
+        values: ["N06AB"]
+    clinical_effects: >
+      SSRIs deplete platelet serotonin and impair aggregation; combined with systemic NSAID mucosal injury,
+      upper gastrointestinal bleeding risk increases 3- to 6-fold.
+    management: >
+      Use lowest NSAID dose for shortest duration or consider topical therapy; add a PPI in older adults
+      or patients with prior GI bleed risk factors.
+    citations:
+      - source: "BMJ"
+        title: "Risk of upper gastrointestinal bleeding with selective serotonin reuptake inhibitors and NSAIDs"
+        pmid: "10531099"

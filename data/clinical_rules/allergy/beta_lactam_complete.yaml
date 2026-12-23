@@ -1,0 +1,79 @@
+schema_version: "1.0"
+rules:
+  - rule_id: "ALLERGY-BLACTAM-R1-AMOX-2G-AMINO"
+    allergen_group_code: "R1_AMINO_PENICILLIN"
+    target_group_code: "R1_AMINO_CEPHALOSPORIN_2G"
+    mechanism: "R1_SIDE_CHAIN"
+    risk_level: "high"
+    guidance: >
+      Shared aminobenzyl R1 side chain (e.g., cefaclor, cefprozil) confers significant IgE-mediated
+      cross-reactivity with aminopenicillins. Avoid and select a dissimilar R1 beta-lactam.
+    citations:
+      - source: "J Allergy Clin Immunol Pract"
+        title: "Drug Allergy: A 2022 Practice Parameter Update"
+        pmid: "36122838"
+
+  - rule_id: "ALLERGY-BLACTAM-R1-AMOX-3G4G-DISSIMILAR"
+    allergen_group_code: "R1_AMINO_PENICILLIN"
+    target_group_code: "R1_CEPHALOSPORIN_3G_4G_DISSIMILAR"
+    mechanism: "R1_SIDE_CHAIN"
+    risk_level: "negligible"
+    guidance: >
+      Dissimilar R1 side chain: 3rd/4th-generation cephalosporins with methoxyimino R1 chains
+      (e.g., ceftriaxone, cefepime) confer negligible cross-reactivity in standard IgE penicillin allergy.
+    citations:
+      - source: "J Allergy Clin Immunol Pract"
+        title: "Drug Allergy: A 2022 Practice Parameter Update"
+        pmid: "36122838"
+
+  - rule_id: "ALLERGY-BLACTAM-R1-AMOX-CARBAPENEM"
+    allergen_group_code: "R1_AMINO_PENICILLIN"
+    target_group_code: "R1_CARBAPENEM"
+    mechanism: "R1_SIDE_CHAIN"
+    risk_level: "negligible"
+    guidance: >
+      Dissimilar R1 side chain: carbapenems (meropenem, ertapenem) have <1% cross-reactivity in standard
+      IgE-mediated penicillin allergy and may be administered without prior skin testing.
+    citations:
+      - source: "J Allergy Clin Immunol Pract"
+        title: "Drug Allergy: A 2022 Practice Parameter Update"
+        pmid: "36122838"
+
+  - rule_id: "ALLERGY-BLACTAM-R1-AMOX-MONOBACTAM"
+    allergen_group_code: "R1_AMINO_PENICILLIN"
+    target_group_code: "R1_MONOBACTAM"
+    mechanism: "R1_SIDE_CHAIN"
+    risk_level: "negligible"
+    guidance: >
+      Monobactams (aztreonam) lack a bicyclic beta-lactam ring and do not share an R1 side chain with
+      penicillins, conferring negligible cross-reactivity in penicillin allergy.
+    citations:
+      - source: "J Allergy Clin Immunol Pract"
+        title: "Drug Allergy: A 2022 Practice Parameter Update"
+        pmid: "36122838"
+
+  - rule_id: "ALLERGY-BLACTAM-R1-CEFTAZIDIME-AZTREONAM"
+    allergen_group_code: "R1_CEFTAZIDIME_AZTREONAM_SHARED"
+    target_group_code: "R1_MONOBACTAM"
+    mechanism: "R1_SIDE_CHAIN"
+    risk_level: "high"
+    guidance: >
+      Ceftazidime and aztreonam share an identical R1 side chain; avoid aztreonam in patients with
+      immediate ceftazidime allergy (and vice versa).
+    citations:
+      - source: "J Allergy Clin Immunol Pract"
+        title: "Drug Allergy: A 2022 Practice Parameter Update"
+        pmid: "36122838"
+
+  - rule_id: "ALLERGY-BLACTAM-R1-CEFAZOLIN-CEPHALEXIN"
+    allergen_group_code: "R1_CEFAZOLIN_UNIQUE"
+    target_group_code: "R1_AMINO_CEPHALOSPORIN_1G"
+    mechanism: "R1_SIDE_CHAIN"
+    risk_level: "negligible"
+    guidance: >
+      Dissimilar R1 side chain even within 1st-generation cephalosporins: cefazolin's unique R1 chain
+      does not cross-react with amino-cephalosporins (cephalexin/cefadroxil) in standard IgE allergy.
+    citations:
+      - source: "J Allergy Clin Immunol Pract"
+        title: "Drug Allergy: A 2022 Practice Parameter Update"
+        pmid: "36122838"

@@ -1,0 +1,77 @@
+schema_version: "1.0"
+rules:
+  - rule_id: "PGX-CYP2C19-OMEPRAZOLE-PM"
+    gene: "CYP2C19"
+    phenotype: "Poor Metabolizer"
+    substance_unii: "KG60484QX9" # Omeprazole
+    cpic_level: "A"
+    implications: "Markedly decreased CYP2C19 clearance increases omeprazole systemic exposure and long-term toxicity risk."
+    recommendation: "Initiate standard starting daily dose; for chronic therapy (>12 weeks) once efficacy is achieved, consider a 50% daily dose reduction."
+    citations:
+      - source: "CPIC Guideline"
+        title: "CPIC Guideline for CYP2C19 and Proton Pump Inhibitor Dosing (2020)"
+        pmid: "32770672"
+
+  - rule_id: "PGX-CYP2C9-IBUPROFEN-PM"
+    gene: "CYP2C9"
+    phenotype: "Poor Metabolizer"
+    substance_unii: "WK2XYI10QM" # Ibuprofen
+    cpic_level: "A"
+    implications: "Substantially reduced CYP2C9-mediated clearance prolongs ibuprofen half-life and increases risk of GI bleeding, hypertension, and AKI."
+    recommendation: "Initiate therapy at 25-50% of the lowest recommended starting dose with cautious upward titration, or select a non-CYP2C9 metabolized analgesic."
+    citations:
+      - source: "CPIC Guideline"
+        title: "CPIC Guideline for CYP2C9 and Nonsteroidal Anti-Inflammatory Drugs (2020)"
+        pmid: "32189324"
+
+  - rule_id: "PGX-SLCO1B1-ATORVASTATIN-PF"
+    gene: "SLCO1B1"
+    phenotype: "Poor Function"
+    substance_unii: "48A5M73Z4Q" # Atorvastatin Calcium (auto-activates on US/global bulk catalog)
+    substance_name: "Atorvastatin Calcium"
+    cpic_level: "A"
+    implications: "Increased systemic atorvastatin exposure elevates risk of statin-associated musculoskeletal symptoms (SAMS)."
+    recommendation: "Prescribe <=20 mg/day atorvastatin as starting dose (consider alternative statin such as rosuvastatin or fluvastatin if higher intensity needed)."
+    citations:
+      - source: "CPIC Guideline"
+        title: "CPIC Guideline for SLCO1B1, ABCG2, and CYP2C9 genotypes and Statin-Associated Musculoskeletal Symptoms (2022)"
+        pmid: "35152405"
+
+  - rule_id: "PGX-CYP2D6-CODEINE-UM"
+    gene: "CYP2D6"
+    phenotype: "Ultrarapid Metabolizer"
+    substance_unii: "UX6OWY2V7J" # Codeine (auto-activates on US/global bulk catalog)
+    substance_name: "Codeine"
+    cpic_level: "A"
+    implications: "Greatly increased conversion of codeine to morphine causing high risk of life-threatening opioid toxicity and respiratory depression."
+    recommendation: "Avoid codeine due to potential for severe toxicity; select a non-tramadol, non-CYP2D6-dependent analgesic."
+    citations:
+      - source: "CPIC Guideline"
+        title: "CPIC Guideline for CYP2D6, OPRM1, and COMT Genotypes and Select Opioid Therapy (2021)"
+        pmid: "33387367"
+
+  - rule_id: "PGX-CYP2D6-CODEINE-PM"
+    gene: "CYP2D6"
+    phenotype: "Poor Metabolizer"
+    substance_unii: "UX6OWY2V7J" # Codeine
+    substance_name: "Codeine"
+    cpic_level: "A"
+    implications: "Greatly reduced morphine bioactivation leading to insufficient analgesia."
+    recommendation: "Avoid codeine due to lack of efficacy; use a non-CYP2D6-dependent analgesic."
+    citations:
+      - source: "CPIC Guideline"
+        title: "CPIC Guideline for CYP2D6, OPRM1, and COMT Genotypes and Select Opioid Therapy (2021)"
+        pmid: "33387367"
+
+  - rule_id: "PGX-HLA-B-ALLOPURINOL-POS"
+    gene: "HLA-B"
+    phenotype: "HLA-B*58:01 positive"
+    substance_unii: "63CZ7GJN5I" # Allopurinol (auto-activates on US/global bulk catalog)
+    substance_name: "Allopurinol"
+    cpic_level: "A"
+    implications: "Markedly elevated risk of allopurinol-induced severe cutaneous adverse reactions (SJS/TEN, DRESS)."
+    recommendation: "Allopurinol is contraindicated; select an alternative urate-lowering therapy (e.g., febuxostat)."
+    citations:
+      - source: "CPIC Guideline"
+        title: "CPIC Guidelines for Human Leukocyte Antigen-B Genotype and Allopurinol Dosing: 2015 Update"
+        pmid: "26094938"
