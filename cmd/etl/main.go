@@ -30,7 +30,7 @@ func main() {
 
 func run(logger *slog.Logger, args []string) error {
 	if len(args) < 1 {
-		return errors.New("usage: etl <migrate|seed|verify|prune|create-key|fetch-dpd> [flags]")
+		return errors.New("usage: etl <migrate|seed|ingest-us|verify|prune|create-key|fetch-dpd> [flags]")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -116,6 +116,80 @@ func run(logger *slog.Logger, args []string) error {
 		)
 		return nil
 
+	case "ingest-us":
+		fs := flag.NewFlagSet("ingest-us", flag.ContinueOnError)
+		ndcPath := fs.String("openfda-ndc", "", "path to openFDA NDC bulk .json or .json.zip")
+		downloadNDC := fs.Bool("download-ndc", false, "download latest openFDA NDC bulk archive into data/raw/ if --openfda-ndc is not set")
+		uniiPath := fs.String("unii", "", "optional path to FDA SRS UNII .txt/.tsv/.zip archive")
+		labelsPath := fs.String("labels", "", "optional path to openFDA Drug Labels .json/.json.zip archive")
+		rxnormDir := fs.String("rxnorm-dir", "", "optional directory containing public non-restricted RXNCONSO.RRF")
+		rejectsPath := fs.String("rejects", "data/raw/etl_rejects.jsonl", "optional JSONL quarantine file for rejected records")
+		limit := fs.Int("limit", 0, "optional max openFDA NDC records to stream (0 = all)")
+		seedPath := fs.String("seed-file", "data/seed/clinical_seed.yaml", "path to curated overlay seed YAML")
+		ddiPath := fs.String("ddi-file", "data/clinical_rules/ddi/high_priority.yaml", "path to DDI rules YAML")
+		dosingPath := fs.String("dosing-file", "data/clinical_rules/dosing/renal_and_high_alert.yaml", "path to dosing rules YAML")
+		allergyPath := fs.String("allergy-file", "data/clinical_rules/allergy/beta_lactam_r1.yaml", "path to allergy rules YAML")
+		pgxPath := fs.String("pgx-file", "data/clinical_rules/pgx/cpic_level_a.yaml", "path to CPIC PGx rules YAML")
+		canadaPath := fs.String("canada-file", "data/seed/health_canada_dpd.yaml", "path to Health Canada DPD seed YAML")
+		versionID := fs.String("version", "", "optional explicit dataset version ID")
+		verify := fs.Bool("verify", true, "run Clinical Verification Gate before publishing")
+		publish := fs.Bool("publish", true, "atomically promote dataset version to active")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+
+		ndcFile := *ndcPath
+		if ndcFile == "" && *downloadNDC {
+			ndcFile = "data/raw/drug-ndc-0001-of-0001.json.zip"
+			logger.Info("downloading openFDA NDC bulk archive", "url", sources.DefaultOpenFDANDCBulkURL, "dest", ndcFile)
+			dlCtx, dlCancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			defer dlCancel()
+			bytesWritten, err := sources.DownloadFile(dlCtx, sources.DefaultOpenFDANDCBulkURL, ndcFile, nil)
+			if err != nil {
+				return fmt.Errorf("download openfda ndc archive: %w", err)
+			}
+			logger.Info("downloaded openFDA NDC bulk archive", "bytes", bytesWritten, "dest", ndcFile)
+		}
+
+		ingestCtx, ingestCancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		defer ingestCancel()
+
+		res, err := etl.RunIngestUS(ingestCtx, pool, etl.IngestUSOptions{
+			OpenFDANDCPath:    ndcFile,
+			FDAUNIIPath:       *uniiPath,
+			OpenFDALabelsPath: *labelsPath,
+			RxNormDir:         *rxnormDir,
+			RejectsPath:       *rejectsPath,
+			Limit:             *limit,
+			OverlaySeed: etl.SeedOptions{
+				SeedPath:         *seedPath,
+				DDIRulesPath:     *ddiPath,
+				DosingRulesPath:  *dosingPath,
+				AllergyRulesPath: *allergyPath,
+				PGxRulesPath:     *pgxPath,
+				CanadaDPDPath:    *canadaPath,
+			},
+			VersionID: *versionID,
+			Verify:    *verify,
+			Publish:   *publish,
+		})
+		if err != nil {
+			return fmt.Errorf("ingest-us failed: %w", err)
+		}
+		logger.Info("ingest-us completed",
+			"dataset_version", res.VersionID,
+			"records_scanned", res.RecordsScanned,
+			"records_rejected", res.RecordsRejected,
+			"curated_substances", res.CuratedSubstances,
+			"bulk_substances_added", res.BulkSubstancesAdded,
+			"bulk_clinical_drugs", res.BulkClinicalDrugs,
+			"bulk_products_added", res.BulkProductsAdded,
+			"bulk_packages_added", res.BulkPackagesAdded,
+			"verified_checks", res.VerifiedChecks,
+			"published", res.Published,
+		)
+		return nil
+
 	case "verify":
 		fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 		versionID := fs.String("version", "", "dataset version ID to verify (defaults to active)")
@@ -197,6 +271,6 @@ func run(logger *slog.Logger, args []string) error {
 		return nil
 
 	default:
-		return fmt.Errorf("unknown command %q (expected migrate, seed, verify, prune, create-key, or fetch-dpd)", args[0])
+		return fmt.Errorf("unknown command %q (expected migrate, seed, ingest-us, verify, prune, create-key, or fetch-dpd)", args[0])
 	}
 }

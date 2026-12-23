@@ -201,9 +201,68 @@ type SeedSummary struct {
 	Published        bool
 }
 
+type curatedSeedState struct {
+	versionID    string
+	classKeyToID map[string]uuid.UUID
+	uniiToID     map[string]uuid.UUID
+	innToID      map[string]uuid.UUID
+	rxcuiToID    map[string]uuid.UUID
+	seenExtCodes map[string]struct{}
+	summary      SeedSummary
+}
+
+func extCodeDedupKey(sys, val, entityType string, entityID uuid.UUID) string {
+	return sys + "|" + val + "|" + entityType + "|" + entityID.String()
+}
+
 // RunSeed ingests the curated clinical seed + YAML DDI rules into a new immutable dataset snapshot
 // and optionally activates it atomically inside a single PostgreSQL transaction.
 func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSummary, error) {
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	q := sqlcgen.New(tx)
+	state, err := seedCuratedIntoTx(ctx, q, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := q.RefreshClinicalDrugSearchDocuments(ctx, state.versionID); err != nil {
+		return nil, fmt.Errorf("refresh clinical drug search documents: %w", err)
+	}
+
+	// 6. Clinical Verification Gate (blocks atomic promotion if any golden clinical check fails)
+	if opts.Verify {
+		report, err := VerifySnapshot(ctx, q, state.versionID)
+		if err != nil {
+			return nil, fmt.Errorf("clinical verification gate failed: %w", err)
+		}
+		state.summary.VerifiedChecks = report.ChecksPassed
+	}
+
+	// 7. Atomic snapshot publish (if requested)
+	if opts.Publish {
+		if err := q.ArchiveActiveDatasetVersions(ctx); err != nil {
+			return nil, fmt.Errorf("archive previous active version: %w", err)
+		}
+		if _, err := q.ActivateDatasetVersion(ctx, state.versionID); err != nil {
+			return nil, fmt.Errorf("activate dataset version %s: %w", state.versionID, err)
+		}
+		state.summary.Published = true
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit seed tx: %w", err)
+	}
+	return &state.summary, nil
+}
+
+// seedCuratedIntoTx loads curated substances, drugs, US/CA products, and all 4 YAML clinical rule packs
+// into an active staging transaction and returns dedup maps for bulk overlays.
+func seedCuratedIntoTx(ctx context.Context, q *sqlcgen.Queries, opts SeedOptions) (*curatedSeedState, error) {
 	rawSeed, err := os.ReadFile(opts.SeedPath)
 	if err != nil {
 		return nil, fmt.Errorf("read seed file %s: %w", opts.SeedPath, err)
@@ -271,14 +330,6 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 		versionID = fmt.Sprintf("%s-%s", time.Now().UTC().Format("2006.01.02-150405"), seed.DatasetTag)
 	}
 
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	q := sqlcgen.New(tx)
-
 	// 1. Upsert provenance sources
 	sources := append([]SeedSource{}, seed.Sources...)
 	if canadaDPD.Source.SourceID != "" {
@@ -337,6 +388,23 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 
 	// 3. Insert substances (moieties first so parent_moiety_id FK resolves cleanly)
 	uniiToID := make(map[string]uuid.UUID, len(seed.Substances))
+	innToID := make(map[string]uuid.UUID, len(seed.Substances))
+	seenExtCodes := make(map[string]struct{}, 256)
+	trackExtCode := func(sys, val, entityType string, entityID uuid.UUID, primary bool) error {
+		k := extCodeDedupKey(sys, val, entityType, entityID)
+		if _, exists := seenExtCodes[k]; exists {
+			return nil
+		}
+		seenExtCodes[k] = struct{}{}
+		return q.InsertExternalCode(ctx, sqlcgen.InsertExternalCodeParams{
+			DatasetVersionID: versionID,
+			CodeSystem:       sys,
+			CodeValue:        val,
+			EntityType:       entityType,
+			EntityID:         entityID,
+			IsPrimary:        primary,
+		})
+	}
 	for _, pass := range []bool{true, false} {
 		for _, sub := range seed.Substances {
 			isMoiety := sub.ParentMoietyUNII == ""
@@ -386,16 +454,10 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 			}
 
 			uniiToID[sub.UNII] = sid
+			innToID[strings.ToLower(strings.TrimSpace(sub.INNName))] = sid
 
 			// Register UNII in external_codes crosswalk
-			if err := q.InsertExternalCode(ctx, sqlcgen.InsertExternalCodeParams{
-				DatasetVersionID: versionID,
-				CodeSystem:       "UNII",
-				CodeValue:        sub.UNII,
-				EntityType:       "substance",
-				EntityID:         sid,
-				IsPrimary:        true,
-			}); err != nil {
+			if err := trackExtCode("UNII", sub.UNII, "substance", sid, true); err != nil {
 				return nil, fmt.Errorf("insert UNII crosswalk %s: %w", sub.UNII, err)
 			}
 
@@ -413,14 +475,7 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 				}
 				if strings.HasPrefix(clsKey, "WHO_ATC:") {
 					atcCode := strings.TrimPrefix(clsKey, "WHO_ATC:")
-					if err := q.InsertExternalCode(ctx, sqlcgen.InsertExternalCodeParams{
-						DatasetVersionID: versionID,
-						CodeSystem:       "ATC",
-						CodeValue:        atcCode,
-						EntityType:       "substance",
-						EntityID:         sid,
-						IsPrimary:        false,
-					}); err != nil {
+					if err := trackExtCode("ATC", atcCode, "substance", sid, false); err != nil {
 						return nil, fmt.Errorf("insert ATC crosswalk %s: %w", atcCode, err)
 					}
 				}
@@ -449,14 +504,7 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 			return nil, fmt.Errorf("insert clinical drug %s: %w", cd.CanonicalName, err)
 		}
 
-		if err := q.InsertExternalCode(ctx, sqlcgen.InsertExternalCodeParams{
-			DatasetVersionID: versionID,
-			CodeSystem:       "RXNORM",
-			CodeValue:        cd.RxCUI,
-			EntityType:       "clinical_drug",
-			EntityID:         cdID,
-			IsPrimary:        true,
-		}); err != nil {
+		if err := trackExtCode("RXNORM", cd.RxCUI, "clinical_drug", cdID, true); err != nil {
 			return nil, fmt.Errorf("insert RXNORM crosswalk %s: %w", cd.RxCUI, err)
 		}
 
@@ -545,24 +593,10 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 					return nil, fmt.Errorf("insert package %s: %w", normCode, err)
 				}
 				// Crosswalk NDC -> clinical_drug AND product for direct CDS & terminology resolution
-				if err := q.InsertExternalCode(ctx, sqlcgen.InsertExternalCodeParams{
-					DatasetVersionID: versionID,
-					CodeSystem:       pkg.CodeSystem,
-					CodeValue:        normCode,
-					EntityType:       "clinical_drug",
-					EntityID:         cdID,
-					IsPrimary:        true,
-				}); err != nil {
+				if err := trackExtCode(pkg.CodeSystem, normCode, "clinical_drug", cdID, true); err != nil {
 					return nil, fmt.Errorf("insert package crosswalk %s: %w", normCode, err)
 				}
-				if err := q.InsertExternalCode(ctx, sqlcgen.InsertExternalCodeParams{
-					DatasetVersionID: versionID,
-					CodeSystem:       pkg.CodeSystem,
-					CodeValue:        normCode,
-					EntityType:       "product",
-					EntityID:         pid,
-					IsPrimary:        false,
-				}); err != nil {
+				if err := trackExtCode(pkg.CodeSystem, normCode, "product", pid, false); err != nil {
 					return nil, fmt.Errorf("insert product crosswalk %s: %w", normCode, err)
 				}
 			}
@@ -609,24 +643,10 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 			}); err != nil {
 				return nil, fmt.Errorf("insert canada package %s: %w", pkg.PackageCode, err)
 			}
-			if err := q.InsertExternalCode(ctx, sqlcgen.InsertExternalCodeParams{
-				DatasetVersionID: versionID,
-				CodeSystem:       pkg.CodeSystem,
-				CodeValue:        pkg.PackageCode,
-				EntityType:       "clinical_drug",
-				EntityID:         cdID,
-				IsPrimary:        true,
-			}); err != nil {
+			if err := trackExtCode(pkg.CodeSystem, pkg.PackageCode, "clinical_drug", cdID, true); err != nil {
 				return nil, fmt.Errorf("insert canada DIN crosswalk %s: %w", pkg.PackageCode, err)
 			}
-			if err := q.InsertExternalCode(ctx, sqlcgen.InsertExternalCodeParams{
-				DatasetVersionID: versionID,
-				CodeSystem:       pkg.CodeSystem,
-				CodeValue:        pkg.PackageCode,
-				EntityType:       "product",
-				EntityID:         pid,
-				IsPrimary:        false,
-			}); err != nil {
+			if err := trackExtCode(pkg.CodeSystem, pkg.PackageCode, "product", pid, false); err != nil {
 				return nil, fmt.Errorf("insert canada product crosswalk %s: %w", pkg.PackageCode, err)
 			}
 		}
@@ -733,7 +753,7 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 		}
 	}
 
-	// 5e. Mark pharmacist-curated seed substances as fully CDS-screened and populate denormalized search documents
+	// 5e. Mark pharmacist-curated seed substances as fully CDS-screened
 	curatedSubIDs := make([]uuid.UUID, 0, len(uniiToID))
 	for _, sid := range uniiToID {
 		curatedSubIDs = append(curatedSubIDs, sid)
@@ -747,45 +767,24 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 			return nil, fmt.Errorf("set curated substance cds_coverage: %w", err)
 		}
 	}
-	if err := q.RefreshClinicalDrugSearchDocuments(ctx, versionID); err != nil {
-		return nil, fmt.Errorf("refresh clinical drug search documents: %w", err)
-	}
 
-	// 6. Clinical Verification Gate (blocks atomic promotion if any golden clinical check fails)
-	verifiedChecks := 0
-	if opts.Verify {
-		report, err := VerifySnapshot(ctx, q, versionID)
-		if err != nil {
-			return nil, fmt.Errorf("clinical verification gate failed: %w", err)
-		}
-		verifiedChecks = report.ChecksPassed
-	}
-
-	// 7. Atomic snapshot publish (if requested)
-	if opts.Publish {
-		if err := q.ArchiveActiveDatasetVersions(ctx); err != nil {
-			return nil, fmt.Errorf("archive previous active version: %w", err)
-		}
-		if _, err := q.ActivateDatasetVersion(ctx, versionID); err != nil {
-			return nil, fmt.Errorf("activate dataset version %s: %w", versionID, err)
-		}
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit seed tx: %w", err)
-	}
-
-	return &SeedSummary{
-		VersionID:        versionID,
-		SubstancesCount:  len(seed.Substances),
-		DrugsCount:       len(seed.ClinicalDrugs),
-		ProductsCount:    productsCount,
-		DDIRulesCount:    len(ddiRules.Rules),
-		DosingRulesCount: len(dosingRules.Rules),
-		AllergyRuleCount: len(allergyRules.Rules),
-		PGxRulesCount:    len(pgxRules.Rules),
-		VerifiedChecks:   verifiedChecks,
-		Published:        opts.Publish,
+	return &curatedSeedState{
+		versionID:    versionID,
+		classKeyToID: classKeyToID,
+		uniiToID:     uniiToID,
+		innToID:      innToID,
+		rxcuiToID:    rxcuiToID,
+		seenExtCodes: seenExtCodes,
+		summary: SeedSummary{
+			VersionID:        versionID,
+			SubstancesCount:  len(seed.Substances),
+			DrugsCount:       len(seed.ClinicalDrugs),
+			ProductsCount:    productsCount,
+			DDIRulesCount:    len(ddiRules.Rules),
+			DosingRulesCount: len(dosingRules.Rules),
+			AllergyRuleCount: len(allergyRules.Rules),
+			PGxRulesCount:    len(pgxRules.Rules),
+		},
 	}, nil
 }
 

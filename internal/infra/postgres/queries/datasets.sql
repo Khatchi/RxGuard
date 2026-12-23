@@ -9,6 +9,11 @@ INSERT INTO dataset_versions (version_id, status, is_active, manifest)
 VALUES ($1, $2, FALSE, $3)
 RETURNING version_id, status, is_active, manifest, created_at, published_at;
 
+-- name: UpdateDatasetVersionManifest :exec
+UPDATE dataset_versions
+SET manifest = $2
+WHERE version_id = $1;
+
 -- name: ArchiveActiveDatasetVersions :exec
 UPDATE dataset_versions
 SET is_active = FALSE,

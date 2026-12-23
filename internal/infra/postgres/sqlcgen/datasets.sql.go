@@ -166,6 +166,22 @@ func (q *Queries) ListProvenanceSources(ctx context.Context) ([]ProvenanceSource
 	return items, nil
 }
 
+const updateDatasetVersionManifest = `-- name: UpdateDatasetVersionManifest :exec
+UPDATE dataset_versions
+SET manifest = $2
+WHERE version_id = $1
+`
+
+type UpdateDatasetVersionManifestParams struct {
+	VersionID string `json:"version_id"`
+	Manifest  []byte `json:"manifest"`
+}
+
+func (q *Queries) UpdateDatasetVersionManifest(ctx context.Context, arg UpdateDatasetVersionManifestParams) error {
+	_, err := q.db.Exec(ctx, updateDatasetVersionManifest, arg.VersionID, arg.Manifest)
+	return err
+}
+
 const upsertProvenanceSource = `-- name: UpsertProvenanceSource :exec
 INSERT INTO provenance_sources (source_id, name, authority, license_type, homepage_url)
 VALUES ($1, $2, $3, $4, $5)

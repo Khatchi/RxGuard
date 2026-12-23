@@ -388,6 +388,125 @@ func TestRxGuardEndToEnd(t *testing.T) {
 	if len(pruneRes.KeptVersions) != 1 || pruneRes.KeptVersions[0] != summary.VersionID {
 		t.Fatalf("expected active version %s kept, got %+v", summary.VersionID, pruneRes)
 	}
+
+	// 11. Milestone 2 bulk US ETL pipeline (openFDA NDC + FDA UNII + openFDA Labels + RxNorm RRF + rejects quarantine)
+	tmpDir := t.TempDir()
+	ndcFixture := filepath.Join(tmpDir, "ndc.json")
+	uniiFixture := filepath.Join(tmpDir, "unii.tsv")
+	labelsFixture := filepath.Join(tmpDir, "labels.json")
+	rxnormDir := filepath.Join(tmpDir, "rxnorm")
+	rejectsFile := filepath.Join(tmpDir, "rejects.jsonl")
+	if err := os.MkdirAll(rxnormDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	ndcJSON := `{"results":[
+		{
+			"product_ndc":"0071-0155","generic_name":"ATORVASTATIN CALCIUM","brand_name":"LIPITOR",
+			"dosage_form":"TABLET, FILM COATED","route":["ORAL"],"labeler_name":"Pfizer",
+			"marketing_category":"NDA","application_number":"NDA020702","product_type":"HUMAN PRESCRIPTION DRUG","finished":true,
+			"active_ingredients":[{"name":"ATORVASTATIN CALCIUM","strength":"10 mg/1"}],
+			"packaging":[{"package_ndc":"0071-0155-23","description":"90 TABLET in 1 BOTTLE"}],
+			"pharm_class":["HMG-CoA Reductase Inhibitor [EPC]"],
+			"openfda":{"rxcui":["617312"],"unii":["48A5M73Z4Q"],"spl_set_id":["spl-lipitor-1"]}
+		},
+		{
+			"product_ndc":"0378-3950","generic_name":"ATORVASTATIN CALCIUM","brand_name":"Atorvastatin Calcium",
+			"dosage_form":"TABLET, FILM COATED","route":["ORAL"],"labeler_name":"Mylan",
+			"marketing_category":"ANDA","application_number":"ANDA091624","product_type":"HUMAN PRESCRIPTION DRUG","finished":true,
+			"active_ingredients":[{"name":"ATORVASTATIN CALCIUM","strength":"10 mg/1"}],
+			"packaging":[{"package_ndc":"0378-3950-77","description":"90 TABLET in 1 BOTTLE"}],
+			"pharm_class":["HMG-CoA Reductase Inhibitor [EPC]"],
+			"openfda":{"rxcui":["617312"],"unii":["48A5M73Z4Q"]}
+		},
+		{
+			"product_ndc":"9999-0001","brand_name":"Bulk API Powder","product_type":"BULK INGREDIENT","finished":false
+		}
+	]}`
+	uniiTSV := "UNII\tPT\tRN\tINCHIKEY\tMF\tUNII_TYPE\n48A5M73Z4Q\tATORVASTATIN CALCIUM\t134523-03-8\tXUKUURHRXDUEBC-KAYWLYCHSA-L\tC66H68CaF2N4O10\tCHEMICAL\n"
+	labelsJSON := `{"results":[{"set_id":"spl-lipitor-1","indications_and_usage":["Prevention of cardiovascular disease and hyperlipidemia."],"pregnancy":["Discontinue atorvastatin when pregnancy is recognized."],"openfda":{"product_ndc":["0071-0155"]}}]}`
+	rxnormLines := "617312|ENG||||||1|2|3|4|RXNORM|SCD|617312|atorvastatin 10 MG Oral Tablet|0|N||\n" +
+		"617312|ENG||||||1|2|3|4|ATC|IN|C10AA05|atorvastatin|0|N||\n" +
+		"617312|ENG||||||1|2|3|4|MMSL|SCD|99999|Restricted Proprietary Row|3|N||\n"
+
+	if err := os.WriteFile(ndcFixture, []byte(ndcJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(uniiFixture, []byte(uniiTSV), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(labelsFixture, []byte(labelsJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rxnormDir, "RXNCONSO.RRF"), []byte(rxnormLines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ingestRes, err := etl.RunIngestUS(ctx, pool, etl.IngestUSOptions{
+		OpenFDANDCPath:    ndcFixture,
+		FDAUNIIPath:       uniiFixture,
+		OpenFDALabelsPath: labelsFixture,
+		RxNormDir:         rxnormDir,
+		RejectsPath:       rejectsFile,
+		OverlaySeed: etl.SeedOptions{
+			SeedPath:         filepath.Join(root, "data/seed/clinical_seed.yaml"),
+			DDIRulesPath:     filepath.Join(root, "data/clinical_rules/ddi/high_priority.yaml"),
+			DosingRulesPath:  filepath.Join(root, "data/clinical_rules/dosing/renal_and_high_alert.yaml"),
+			AllergyRulesPath: filepath.Join(root, "data/clinical_rules/allergy/beta_lactam_r1.yaml"),
+			PGxRulesPath:     filepath.Join(root, "data/clinical_rules/pgx/cpic_level_a.yaml"),
+			CanadaDPDPath:    filepath.Join(root, "data/seed/health_canada_dpd.yaml"),
+		},
+		Verify:  true,
+		Publish: true,
+	})
+	if err != nil {
+		t.Fatalf("RunIngestUS failed: %v", err)
+	}
+	if ingestRes.RecordsScanned != 3 || ingestRes.RecordsRejected != 1 || ingestRes.BulkClinicalDrugs != 1 || ingestRes.BulkProductsAdded != 2 || ingestRes.VerifiedChecks != 7 {
+		t.Fatalf("unexpected RunIngestUS summary: %+v", ingestRes)
+	}
+	rejBytes, err := os.ReadFile(rejectsFile)
+	if err != nil || !strings.Contains(string(rejBytes), `"unfinished_product"`) {
+		t.Fatalf("expected unfinished_product quarantine entry, got %q err=%v", string(rejBytes), err)
+	}
+
+	// Verify Lipitor / Atorvastatin is searchable, has 2 deduplicated products + monograph, and flags catalog_only in CDS.
+	rBulk, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/drugs/rxcui/617312?include=ingredients,products,monograph", nil)
+	rBulk.Header.Set("X-API-Key", devKey.Plaintext)
+	resBulk, err := http.DefaultClient.Do(rBulk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var atorvaDetail app.DrugDetail
+	_ = json.NewDecoder(resBulk.Body).Decode(&atorvaDetail)
+	resBulk.Body.Close()
+	if resBulk.StatusCode != http.StatusOK || atorvaDetail.CanonicalName != "atorvastatin 10 MG Oral Tablet" || len(atorvaDetail.Products) != 2 {
+		t.Fatalf("unexpected bulk atorvastatin detail: status=%d detail=%+v", resBulk.StatusCode, atorvaDetail)
+	}
+	hasMonograph := false
+	for _, p := range atorvaDetail.Products {
+		if strings.Contains(string(p.MonographSections), "hyperlipidemia") {
+			hasMonograph = true
+		}
+	}
+	if !hasMonograph {
+		t.Fatalf("expected FDA SPL monograph attached to Lipitor product: %+v", atorvaDetail.Products)
+	}
+
+	rBulkCDS, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/cds/regimen-review",
+		bytes.NewBufferString(`{"medications":[{"system":"NDC","code":"0071-0155-23"},{"system":"RXNORM","code":"860975"}]}`))
+	rBulkCDS.Header.Set("Content-Type", "application/json")
+	rBulkCDS.Header.Set("X-API-Key", devKey.Plaintext)
+	resBulkCDS, err := http.DefaultClient.Do(rBulkCDS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bulkCDSParsed app.RegimenReviewResponse
+	_ = json.NewDecoder(resBulkCDS.Body).Decode(&bulkCDSParsed)
+	resBulkCDS.Body.Close()
+	if resBulkCDS.StatusCode != http.StatusOK || !bulkCDSParsed.IncompleteEvaluation || bulkCDSParsed.CoverageSummary.ScreenedCount != 1 || bulkCDSParsed.CoverageSummary.CatalogOnlyCount != 1 {
+		t.Fatalf("expected 1 screened + 1 catalog_only in bulk CDS review, got status=%d resp=%+v", resBulkCDS.StatusCode, bulkCDSParsed)
+	}
 }
 
 func repoRoot(t *testing.T) string {
