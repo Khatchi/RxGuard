@@ -733,6 +733,24 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 		}
 	}
 
+	// 5e. Mark pharmacist-curated seed substances as fully CDS-screened and populate denormalized search documents
+	curatedSubIDs := make([]uuid.UUID, 0, len(uniiToID))
+	for _, sid := range uniiToID {
+		curatedSubIDs = append(curatedSubIDs, sid)
+	}
+	if len(curatedSubIDs) > 0 {
+		if err := q.SetSubstancesCoverage(ctx, sqlcgen.SetSubstancesCoverageParams{
+			CdsCoverage:      "full",
+			DatasetVersionID: versionID,
+			SubstanceIds:     curatedSubIDs,
+		}); err != nil {
+			return nil, fmt.Errorf("set curated substance cds_coverage: %w", err)
+		}
+	}
+	if err := q.RefreshClinicalDrugSearchDocuments(ctx, versionID); err != nil {
+		return nil, fmt.Errorf("refresh clinical drug search documents: %w", err)
+	}
+
 	// 6. Clinical Verification Gate (blocks atomic promotion if any golden clinical check fails)
 	verifiedChecks := 0
 	if opts.Verify {

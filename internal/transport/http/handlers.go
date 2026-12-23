@@ -89,7 +89,9 @@ func NewRouter(svc *app.Service, logger *slog.Logger, opts RouterOptions) http.H
 		r.Post("/codes/resolve", s.handleResolveCodes)
 
 		r.Get("/drugs/search", s.handleSearchDrugs)
+		r.Get("/drugs/rxcui/{rxcui}", s.handleGetDrugByRxCUI)
 		r.Get("/drugs/{id}", s.handleGetDrug)
+		r.Get("/drugs/{id}/products", s.handleListDrugProducts)
 		r.Get("/substances/{id}", s.handleGetSubstance)
 
 		r.Route("/cds", func(r chi.Router) {
@@ -160,6 +162,22 @@ func (s *Server) handleSearchDrugs(w http.ResponseWriter, r *http.Request) {
 	writeCacheableJSON(w, r, http.StatusOK, res.DatasetVersion, res)
 }
 
+func parseDrugLookupOptions(r *http.Request) app.DrugLookupOptions {
+	q := r.URL.Query()
+	includes := parseIncludes(q.Get("include"))
+	incIng := len(includes) == 0 || includes["ingredients"] || includes["all"]
+	incProd := includes["products"] || includes["all"]
+	incMono := includes["monograph"] || includes["all"]
+	prodLimit, _ := strconv.ParseInt(q.Get("products_limit"), 10, 32)
+	return app.DrugLookupOptions{
+		IncludeIngredients: incIng,
+		IncludeProducts:    incProd,
+		IncludeMonograph:   incMono,
+		CountryCode:        q.Get("country"),
+		ProductsLimit:      int32(prodLimit),
+	}
+}
+
 func (s *Server) handleGetDrug(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
@@ -167,17 +185,48 @@ func (s *Server) handleGetDrug(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	includes := parseIncludes(r.URL.Query().Get("include"))
-	incIng := len(includes) == 0 || includes["ingredients"]
-	incProd := includes["products"] || includes["all"]
-	country := r.URL.Query().Get("country")
-
-	detail, err := s.svc.GetDrugByID(r.Context(), id, incIng, incProd, country)
+	detail, err := s.svc.GetDrugByID(r.Context(), id, parseDrugLookupOptions(r))
 	if err != nil {
 		s.handleServiceError(w, r, err)
 		return
 	}
 	writeCacheableJSON(w, r, http.StatusOK, detail.DatasetVersion, detail)
+}
+
+func (s *Server) handleGetDrugByRxCUI(w http.ResponseWriter, r *http.Request) {
+	rxcui := strings.TrimSpace(chi.URLParam(r, "rxcui"))
+	if rxcui == "" {
+		writeProblem(w, r, http.StatusBadRequest, "invalid-rxcui", "Invalid RxCUI", "The path parameter 'rxcui' is required.")
+		return
+	}
+
+	detail, err := s.svc.GetDrugByRxCUI(r.Context(), rxcui, parseDrugLookupOptions(r))
+	if err != nil {
+		s.handleServiceError(w, r, err)
+		return
+	}
+	writeCacheableJSON(w, r, http.StatusOK, detail.DatasetVersion, detail)
+}
+
+func (s *Server) handleListDrugProducts(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeProblem(w, r, http.StatusBadRequest, "invalid-uuid", "Invalid Drug ID", "The path parameter 'id' must be a valid UUID.")
+		return
+	}
+
+	q := r.URL.Query()
+	includes := parseIncludes(q.Get("include"))
+	incMono := includes["monograph"] || includes["all"]
+	limit, _ := strconv.ParseInt(q.Get("limit"), 10, 32)
+	offset, _ := strconv.ParseInt(q.Get("offset"), 10, 32)
+
+	page, err := s.svc.ListDrugProducts(r.Context(), id, q.Get("country"), incMono, int32(limit), int32(offset))
+	if err != nil {
+		s.handleServiceError(w, r, err)
+		return
+	}
+	writeCacheableJSON(w, r, http.StatusOK, page.DatasetVersion, page)
 }
 
 func (s *Server) handleGetSubstance(w http.ResponseWriter, r *http.Request) {
@@ -329,7 +378,13 @@ func (s *Server) handleGetFHIRMedicationKnowledge(w http.ResponseWriter, r *http
 		fhir.WriteOperationOutcome(w, http.StatusBadRequest, "invalid", "Path parameter 'id' must be a valid UUID.")
 		return
 	}
-	detail, err := s.svc.GetDrugByID(r.Context(), id, true, true, r.URL.Query().Get("country"))
+	detail, err := s.svc.GetDrugByID(r.Context(), id, app.DrugLookupOptions{
+		IncludeIngredients: true,
+		IncludeProducts:    true,
+		IncludeMonograph:   false,
+		CountryCode:        r.URL.Query().Get("country"),
+		ProductsLimit:      25,
+	})
 	if err != nil {
 		if errors.Is(err, app.ErrNotFound) {
 			fhir.WriteOperationOutcome(w, http.StatusNotFound, "not-found", "MedicationKnowledge resource not found in active dataset.")

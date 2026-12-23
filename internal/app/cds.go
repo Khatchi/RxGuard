@@ -36,16 +36,40 @@ type DosingEvaluateRequest struct {
 	Patient     *metrics.PatientInput `json:"patient,omitempty"`
 }
 
+type CoverageLevel string
+
+const (
+	CoverageFull        CoverageLevel = "full"
+	CoveragePartial     CoverageLevel = "partial"
+	CoverageCatalogOnly CoverageLevel = "catalog_only"
+)
+
+type UnscreenedMedication struct {
+	InputCode   string        `json:"input_code"`
+	DisplayName string        `json:"display_name"`
+	Coverage    CoverageLevel `json:"coverage"`
+	Reason      string        `json:"reason"`
+}
+
+type CoverageSummary struct {
+	ScreenedCount    int `json:"screened_count"`
+	PartialCount     int `json:"partial_count"`
+	CatalogOnlyCount int `json:"catalog_only_count"`
+	UnmappedCount    int `json:"unmapped_count"`
+}
+
 type DosingEvaluateResponse struct {
-	DatasetVersion       string                  `json:"dataset_version"`
-	EvaluatedAt          time.Time               `json:"evaluated_at"`
-	IncompleteEvaluation bool                    `json:"incomplete_evaluation"`
-	UnmappedInputs       []ddi.UnmappedInput     `json:"unmapped_inputs"`
-	PatientMetrics       *metrics.PatientMetrics `json:"patient_metrics,omitempty"`
-	HighestSeverity      ddi.Severity            `json:"highest_severity"`
-	TotalFound           int                     `json:"total_found"`
-	Alerts               []dosing.Alert          `json:"alerts"`
-	Disclaimer           string                  `json:"disclaimer"`
+	DatasetVersion        string                  `json:"dataset_version"`
+	EvaluatedAt           time.Time               `json:"evaluated_at"`
+	IncompleteEvaluation  bool                    `json:"incomplete_evaluation"`
+	UnmappedInputs        []ddi.UnmappedInput     `json:"unmapped_inputs"`
+	UnscreenedMedications []UnscreenedMedication  `json:"unscreened_medications"`
+	CoverageSummary       CoverageSummary         `json:"coverage_summary"`
+	PatientMetrics        *metrics.PatientMetrics `json:"patient_metrics,omitempty"`
+	HighestSeverity       ddi.Severity            `json:"highest_severity"`
+	TotalFound            int                     `json:"total_found"`
+	Alerts                []dosing.Alert          `json:"alerts"`
+	Disclaimer            string                  `json:"disclaimer"`
 }
 
 type AllergyCheckRequest struct {
@@ -55,14 +79,16 @@ type AllergyCheckRequest struct {
 }
 
 type AllergyCheckResponse struct {
-	DatasetVersion       string              `json:"dataset_version"`
-	EvaluatedAt          time.Time           `json:"evaluated_at"`
-	IncompleteEvaluation bool                `json:"incomplete_evaluation"`
-	UnmappedInputs       []ddi.UnmappedInput `json:"unmapped_inputs"`
-	HighestSeverity      ddi.Severity        `json:"highest_severity"`
-	TotalFound           int                 `json:"total_found"`
-	Alerts               []allergy.Alert     `json:"alerts"`
-	Disclaimer           string              `json:"disclaimer"`
+	DatasetVersion        string                 `json:"dataset_version"`
+	EvaluatedAt           time.Time              `json:"evaluated_at"`
+	IncompleteEvaluation  bool                   `json:"incomplete_evaluation"`
+	UnmappedInputs        []ddi.UnmappedInput    `json:"unmapped_inputs"`
+	UnscreenedMedications []UnscreenedMedication `json:"unscreened_medications"`
+	CoverageSummary       CoverageSummary        `json:"coverage_summary"`
+	HighestSeverity       ddi.Severity           `json:"highest_severity"`
+	TotalFound            int                    `json:"total_found"`
+	Alerts                []allergy.Alert        `json:"alerts"`
+	Disclaimer            string                 `json:"disclaimer"`
 }
 
 type PGxCheckRequest struct {
@@ -71,14 +97,16 @@ type PGxCheckRequest struct {
 }
 
 type PGxCheckResponse struct {
-	DatasetVersion       string              `json:"dataset_version"`
-	EvaluatedAt          time.Time           `json:"evaluated_at"`
-	IncompleteEvaluation bool                `json:"incomplete_evaluation"`
-	UnmappedInputs       []ddi.UnmappedInput `json:"unmapped_inputs"`
-	HighestSeverity      ddi.Severity        `json:"highest_severity"`
-	TotalFound           int                 `json:"total_found"`
-	Alerts               []pgx.Alert         `json:"alerts"`
-	Disclaimer           string              `json:"disclaimer"`
+	DatasetVersion        string                 `json:"dataset_version"`
+	EvaluatedAt           time.Time              `json:"evaluated_at"`
+	IncompleteEvaluation  bool                   `json:"incomplete_evaluation"`
+	UnmappedInputs        []ddi.UnmappedInput    `json:"unmapped_inputs"`
+	UnscreenedMedications []UnscreenedMedication `json:"unscreened_medications"`
+	CoverageSummary       CoverageSummary        `json:"coverage_summary"`
+	HighestSeverity       ddi.Severity           `json:"highest_severity"`
+	TotalFound            int                    `json:"total_found"`
+	Alerts                []pgx.Alert            `json:"alerts"`
+	Disclaimer            string                 `json:"disclaimer"`
 }
 
 type RegimenReviewRequest struct {
@@ -90,17 +118,19 @@ type RegimenReviewRequest struct {
 }
 
 type RegimenReviewResponse struct {
-	DatasetVersion       string                  `json:"dataset_version"`
-	EvaluatedAt          time.Time               `json:"evaluated_at"`
-	IncompleteEvaluation bool                    `json:"incomplete_evaluation"`
-	UnmappedInputs       []ddi.UnmappedInput     `json:"unmapped_inputs"`
-	PatientMetrics       *metrics.PatientMetrics `json:"patient_metrics,omitempty"`
-	Summary              regimen.Summary         `json:"summary"`
-	Interactions         []ddi.Alert             `json:"interactions"`
-	DosingAlerts         []dosing.Alert          `json:"dosing_alerts"`
-	AllergyAlerts        []allergy.Alert         `json:"allergy_alerts"`
-	PGxAlerts            []pgx.Alert             `json:"pgx_alerts"`
-	Disclaimer           string                  `json:"disclaimer"`
+	DatasetVersion        string                  `json:"dataset_version"`
+	EvaluatedAt           time.Time               `json:"evaluated_at"`
+	IncompleteEvaluation  bool                    `json:"incomplete_evaluation"`
+	UnmappedInputs        []ddi.UnmappedInput     `json:"unmapped_inputs"`
+	UnscreenedMedications []UnscreenedMedication  `json:"unscreened_medications"`
+	CoverageSummary       CoverageSummary         `json:"coverage_summary"`
+	PatientMetrics        *metrics.PatientMetrics `json:"patient_metrics,omitempty"`
+	Summary               regimen.Summary         `json:"summary"`
+	Interactions          []ddi.Alert             `json:"interactions"`
+	DosingAlerts          []dosing.Alert          `json:"dosing_alerts"`
+	AllergyAlerts         []allergy.Alert         `json:"allergy_alerts"`
+	PGxAlerts             []pgx.Alert             `json:"pgx_alerts"`
+	Disclaimer            string                  `json:"disclaimer"`
 }
 
 type resolvedMed struct {
@@ -109,6 +139,7 @@ type resolvedMed struct {
 	Route        string
 	SubstanceIDs []uuid.UUID
 	UNIIs        []string
+	Coverage     CoverageLevel
 	Dose         *dosing.PrescribedDose
 }
 
@@ -141,7 +172,7 @@ func (s *Service) EvaluateDosing(ctx context.Context, req DosingEvaluateRequest)
 	if err != nil {
 		return nil, err
 	}
-	rules, err := s.loadDosingRules(ctx, ver)
+	ruleset, err := s.getRuleset(ctx, ver)
 	if err != nil {
 		return nil, err
 	}
@@ -157,17 +188,20 @@ func (s *Service) EvaluateDosing(ctx context.Context, req DosingEvaluateRequest)
 		})
 	}
 
-	eval := dosing.Evaluate(orders, pm, rules, unmapped)
+	eval := dosing.Evaluate(orders, pm, ruleset.dosingRules, unmapped)
+	unscreened, covSummary := summarizeCoverage(meds, unmapped)
 	return &DosingEvaluateResponse{
-		DatasetVersion:       ver,
-		EvaluatedAt:          time.Now().UTC(),
-		IncompleteEvaluation: eval.IncompleteEvaluation,
-		UnmappedInputs:       eval.UnmappedInputs,
-		PatientMetrics:       pm,
-		HighestSeverity:      eval.HighestSeverity,
-		TotalFound:           eval.TotalFound,
-		Alerts:               eval.Alerts,
-		Disclaimer:           ClinicalDisclaimer,
+		DatasetVersion:        ver,
+		EvaluatedAt:           time.Now().UTC(),
+		IncompleteEvaluation:  eval.IncompleteEvaluation || len(unscreened) > 0,
+		UnmappedInputs:        eval.UnmappedInputs,
+		UnscreenedMedications: unscreened,
+		CoverageSummary:       covSummary,
+		PatientMetrics:        pm,
+		HighestSeverity:       eval.HighestSeverity,
+		TotalFound:            eval.TotalFound,
+		Alerts:                eval.Alerts,
+		Disclaimer:            ClinicalDisclaimer,
 	}, nil
 }
 
@@ -201,7 +235,7 @@ func (s *Service) CheckAllergies(ctx context.Context, req AllergyCheckRequest) (
 	if err != nil {
 		return nil, err
 	}
-	rules, err := s.loadAllergyRules(ctx, ver)
+	ruleset, err := s.getRuleset(ctx, ver)
 	if err != nil {
 		return nil, err
 	}
@@ -209,16 +243,19 @@ func (s *Service) CheckAllergies(ctx context.Context, req AllergyCheckRequest) (
 	alMeds := buildAllergyMedContexts(meds, r1BySub)
 	alCtxs := buildAllergyContexts(als, r1BySub)
 
-	eval := allergy.Evaluate(alMeds, alCtxs, rules, unmapped, allergy.Options{MinRiskLevel: minRisk})
+	eval := allergy.Evaluate(alMeds, alCtxs, ruleset.allergyRules, unmapped, allergy.Options{MinRiskLevel: minRisk})
+	unscreened, covSummary := summarizeCoverage(meds, medUnmapped)
 	return &AllergyCheckResponse{
-		DatasetVersion:       ver,
-		EvaluatedAt:          time.Now().UTC(),
-		IncompleteEvaluation: eval.IncompleteEvaluation,
-		UnmappedInputs:       eval.UnmappedInputs,
-		HighestSeverity:      eval.HighestSeverity,
-		TotalFound:           eval.TotalFound,
-		Alerts:               eval.Alerts,
-		Disclaimer:           ClinicalDisclaimer,
+		DatasetVersion:        ver,
+		EvaluatedAt:           time.Now().UTC(),
+		IncompleteEvaluation:  eval.IncompleteEvaluation || len(unscreened) > 0,
+		UnmappedInputs:        eval.UnmappedInputs,
+		UnscreenedMedications: unscreened,
+		CoverageSummary:       covSummary,
+		HighestSeverity:       eval.HighestSeverity,
+		TotalFound:            eval.TotalFound,
+		Alerts:                eval.Alerts,
+		Disclaimer:            ClinicalDisclaimer,
 	}, nil
 }
 
@@ -238,7 +275,7 @@ func (s *Service) CheckPGx(ctx context.Context, req PGxCheckRequest) (*PGxCheckR
 	if err != nil {
 		return nil, err
 	}
-	rules, err := s.loadPGxRules(ctx, ver)
+	ruleset, err := s.getRuleset(ctx, ver)
 	if err != nil {
 		return nil, err
 	}
@@ -252,16 +289,19 @@ func (s *Service) CheckPGx(ctx context.Context, req PGxCheckRequest) (*PGxCheckR
 		})
 	}
 
-	eval := pgx.Evaluate(pgxMeds, req.Genotypes, rules, unmapped)
+	eval := pgx.Evaluate(pgxMeds, req.Genotypes, ruleset.pgxRules, unmapped)
+	unscreened, covSummary := summarizeCoverage(meds, unmapped)
 	return &PGxCheckResponse{
-		DatasetVersion:       ver,
-		EvaluatedAt:          time.Now().UTC(),
-		IncompleteEvaluation: eval.IncompleteEvaluation,
-		UnmappedInputs:       eval.UnmappedInputs,
-		HighestSeverity:      eval.HighestSeverity,
-		TotalFound:           eval.TotalFound,
-		Alerts:               eval.Alerts,
-		Disclaimer:           ClinicalDisclaimer,
+		DatasetVersion:        ver,
+		EvaluatedAt:           time.Now().UTC(),
+		IncompleteEvaluation:  eval.IncompleteEvaluation || len(unscreened) > 0,
+		UnmappedInputs:        eval.UnmappedInputs,
+		UnscreenedMedications: unscreened,
+		CoverageSummary:       covSummary,
+		HighestSeverity:       eval.HighestSeverity,
+		TotalFound:            eval.TotalFound,
+		Alerts:                eval.Alerts,
+		Disclaimer:            ClinicalDisclaimer,
 	}, nil
 }
 
@@ -300,40 +340,15 @@ func (s *Service) ReviewRegimen(ctx context.Context, req RegimenReviewRequest) (
 		return nil, err
 	}
 
-	ddiRules, err := s.loadDDIRules(ctx, ver)
-	if err != nil {
-		return nil, err
-	}
-	dosingRules, err := s.loadDosingRules(ctx, ver)
-	if err != nil {
-		return nil, err
-	}
-	allergyRules, err := s.loadAllergyRules(ctx, ver)
-	if err != nil {
-		return nil, err
-	}
-	pgxRules, err := s.loadPGxRules(ctx, ver)
+	ruleset, err := s.getRuleset(ctx, ver)
 	if err != nil {
 		return nil, err
 	}
 
-	ddiMeds := make([]ddi.MedicationContext, 0, len(meds))
+	ddiMeds := buildDDIMedContexts(meds, atcBySub)
 	dosingOrders := make([]dosing.MedicationOrder, 0, len(meds))
 	pgxMeds := make([]pgx.MedicationContext, 0, len(meds))
 	for _, m := range meds {
-		atcSet := map[string]bool{}
-		for _, sid := range m.SubstanceIDs {
-			for _, code := range atcBySub[sid] {
-				atcSet[code] = true
-			}
-		}
-		ddiMeds = append(ddiMeds, ddi.MedicationContext{
-			InputCode:      m.InputCode,
-			DisplayName:    m.DisplayName,
-			Route:          m.Route,
-			SubstanceUNIIs: m.UNIIs,
-			ATCCodes:       slices.Sorted(maps.Keys(atcSet)),
-		})
 		dosingOrders = append(dosingOrders, dosing.MedicationOrder{
 			InputCode:      m.InputCode,
 			DisplayName:    m.DisplayName,
@@ -357,28 +372,31 @@ func (s *Service) ReviewRegimen(ctx context.Context, req RegimenReviewRequest) (
 		Genotypes:    req.Genotypes,
 		Patient:      req.Patient,
 		AllergyOpts:  allergy.Options{MinRiskLevel: minRisk},
-		DDIRules:     ddiRules,
-		DosingRules:  dosingRules,
-		AllergyRules: allergyRules,
-		PGxRules:     pgxRules,
+		DDIRules:     ruleset.ddiRules,
+		DosingRules:  ruleset.dosingRules,
+		AllergyRules: ruleset.allergyRules,
+		PGxRules:     ruleset.pgxRules,
 		Unmapped:     unmapped,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
 	}
 
+	unscreened, covSummary := summarizeCoverage(meds, medUnmapped)
 	return &RegimenReviewResponse{
-		DatasetVersion:       ver,
-		EvaluatedAt:          time.Now().UTC(),
-		IncompleteEvaluation: res.IncompleteEvaluation,
-		UnmappedInputs:       res.UnmappedInputs,
-		PatientMetrics:       res.PatientMetrics,
-		Summary:              res.Summary,
-		Interactions:         res.Interactions,
-		DosingAlerts:         res.DosingAlerts,
-		AllergyAlerts:        res.AllergyAlerts,
-		PGxAlerts:            res.PGxAlerts,
-		Disclaimer:           ClinicalDisclaimer,
+		DatasetVersion:        ver,
+		EvaluatedAt:           time.Now().UTC(),
+		IncompleteEvaluation:  res.IncompleteEvaluation || len(unscreened) > 0,
+		UnmappedInputs:        res.UnmappedInputs,
+		UnscreenedMedications: unscreened,
+		CoverageSummary:       covSummary,
+		PatientMetrics:        res.PatientMetrics,
+		Summary:               res.Summary,
+		Interactions:          res.Interactions,
+		DosingAlerts:          res.DosingAlerts,
+		AllergyAlerts:         res.AllergyAlerts,
+		PGxAlerts:             res.PGxAlerts,
+		Disclaimer:            ClinicalDisclaimer,
 	}, nil
 }
 
@@ -428,8 +446,10 @@ func (s *Service) expandMatchesToMed(ctx context.Context, ver, inputCode string,
 		}
 		subIDs := make([]uuid.UUID, 0, len(ings))
 		uniis := make([]string, 0, len(ings))
+		covLevels := make([]string, 0, len(ings))
 		for _, ing := range ings {
 			subIDs = append(subIDs, ing.SubstanceID)
+			covLevels = append(covLevels, ing.EffectiveCdsCoverage)
 			if ing.SubstanceUnii.Valid {
 				uniis = append(uniis, ing.SubstanceUnii.String)
 			}
@@ -450,6 +470,7 @@ func (s *Service) expandMatchesToMed(ctx context.Context, ver, inputCode string,
 			Route:        cd.Route,
 			SubstanceIDs: subIDs,
 			UNIIs:        uniis,
+			Coverage:     aggregateCoverage(covLevels),
 			Dose:         dose,
 		}, nil
 	}
@@ -469,6 +490,7 @@ func (s *Service) expandMatchesToMed(ctx context.Context, ver, inputCode string,
 		Route:        "ORAL",
 		SubstanceIDs: []uuid.UUID{sub.SubstanceID},
 		UNIIs:        uniis,
+		Coverage:     parseCoverageLevel(sub.CdsCoverage),
 		Dose:         dose,
 	}, nil
 }
@@ -707,6 +729,124 @@ func (s *Service) loadPGxRules(ctx context.Context, ver string) ([]pgx.Rule, err
 		})
 	}
 	return rules, nil
+}
+
+func (s *Service) getRuleset(ctx context.Context, ver string) (*compiledRuleset, error) {
+	if s.rules == nil {
+		return s.loadCompiledRuleset(ctx, ver)
+	}
+	return s.rules.GetOrLoad(ctx, ver, s.loadCompiledRuleset)
+}
+
+func (s *Service) loadCompiledRuleset(ctx context.Context, ver string) (*compiledRuleset, error) {
+	ddiRules, err := s.loadDDIRules(ctx, ver)
+	if err != nil {
+		return nil, err
+	}
+	dosingRules, err := s.loadDosingRules(ctx, ver)
+	if err != nil {
+		return nil, err
+	}
+	allergyRules, err := s.loadAllergyRules(ctx, ver)
+	if err != nil {
+		return nil, err
+	}
+	pgxRules, err := s.loadPGxRules(ctx, ver)
+	if err != nil {
+		return nil, err
+	}
+	return &compiledRuleset{
+		versionID:    ver,
+		ddiRules:     ddiRules,
+		dosingRules:  dosingRules,
+		allergyRules: allergyRules,
+		pgxRules:     pgxRules,
+	}, nil
+}
+
+func buildDDIMedContexts(meds []resolvedMed, atcBySub map[uuid.UUID][]string) []ddi.MedicationContext {
+	out := make([]ddi.MedicationContext, 0, len(meds))
+	for _, m := range meds {
+		atcSet := map[string]bool{}
+		for _, sid := range m.SubstanceIDs {
+			for _, code := range atcBySub[sid] {
+				atcSet[code] = true
+			}
+		}
+		out = append(out, ddi.MedicationContext{
+			InputCode:      m.InputCode,
+			DisplayName:    m.DisplayName,
+			Route:          m.Route,
+			SubstanceUNIIs: m.UNIIs,
+			ATCCodes:       slices.Sorted(maps.Keys(atcSet)),
+		})
+	}
+	return out
+}
+
+func parseCoverageLevel(raw string) CoverageLevel {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case string(CoverageFull):
+		return CoverageFull
+	case string(CoveragePartial):
+		return CoveragePartial
+	default:
+		return CoverageCatalogOnly
+	}
+}
+
+func aggregateCoverage(levels []string) CoverageLevel {
+	if len(levels) == 0 {
+		return CoverageCatalogOnly
+	}
+	hasFull := false
+	hasCatalogOnly := false
+	hasPartial := false
+	for _, raw := range levels {
+		switch parseCoverageLevel(raw) {
+		case CoverageFull:
+			hasFull = true
+		case CoveragePartial:
+			hasPartial = true
+		default:
+			hasCatalogOnly = true
+		}
+	}
+	if hasPartial || (hasFull && hasCatalogOnly) {
+		return CoveragePartial
+	}
+	if hasFull {
+		return CoverageFull
+	}
+	return CoverageCatalogOnly
+}
+
+func summarizeCoverage(meds []resolvedMed, unmapped []ddi.UnmappedInput) ([]UnscreenedMedication, CoverageSummary) {
+	unscreened := []UnscreenedMedication{}
+	summary := CoverageSummary{UnmappedCount: len(unmapped)}
+	for _, m := range meds {
+		switch m.Coverage {
+		case CoverageFull:
+			summary.ScreenedCount++
+		case CoveragePartial:
+			summary.PartialCount++
+			unscreened = append(unscreened, UnscreenedMedication{
+				InputCode:   m.InputCode,
+				DisplayName: m.DisplayName,
+				Coverage:    CoveragePartial,
+				Reason:      "combination_contains_unscreened_ingredient",
+			})
+		default:
+			summary.CatalogOnlyCount++
+			unscreened = append(unscreened, UnscreenedMedication{
+				InputCode:   m.InputCode,
+				DisplayName: m.DisplayName,
+				Coverage:    CoverageCatalogOnly,
+				Reason:      "drug_in_catalog_without_curated_cds_rules",
+			})
+		}
+	}
+	return unscreened, summary
 }
 
 func normalizeCodeInput(system, code string) (sys string, norm string, badNDC bool) {

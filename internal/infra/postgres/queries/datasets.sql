@@ -36,3 +36,12 @@ ON CONFLICT (source_id) DO UPDATE SET
 SELECT source_id, name, authority, license_type, homepage_url
 FROM provenance_sources
 ORDER BY source_id;
+
+-- name: ListDatasetVersions :many
+SELECT version_id, status, is_active, manifest, created_at, published_at
+FROM dataset_versions
+ORDER BY created_at DESC, version_id DESC;
+
+-- name: DeleteDatasetVersion :exec
+DELETE FROM dataset_versions
+WHERE version_id = $1 AND is_active = FALSE;

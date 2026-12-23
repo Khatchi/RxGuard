@@ -30,7 +30,7 @@ func main() {
 
 func run(logger *slog.Logger, args []string) error {
 	if len(args) < 1 {
-		return errors.New("usage: etl <migrate|seed|verify|create-key|fetch-dpd> [flags]")
+		return errors.New("usage: etl <migrate|seed|verify|prune|create-key|fetch-dpd> [flags]")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -178,7 +178,25 @@ func run(logger *slog.Logger, args []string) error {
 		fmt.Println(gk.Plaintext)
 		return nil
 
+	case "prune":
+		fs := flag.NewFlagSet("prune", flag.ContinueOnError)
+		keep := fs.Int("keep", 2, "number of dataset snapshots to keep (always preserves active version)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+
+		res, err := etl.PruneSnapshots(ctx, pool, *keep)
+		if err != nil {
+			return fmt.Errorf("prune snapshots: %w", err)
+		}
+		logger.Info("snapshot prune completed",
+			"kept", len(res.KeptVersions),
+			"deleted", len(res.DeletedVersions),
+			"deleted_versions", res.DeletedVersions,
+		)
+		return nil
+
 	default:
-		return fmt.Errorf("unknown command %q (expected migrate, seed, verify, create-key, or fetch-dpd)", args[0])
+		return fmt.Errorf("unknown command %q (expected migrate, seed, verify, prune, create-key, or fetch-dpd)", args[0])
 	}
 }

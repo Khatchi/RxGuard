@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: RxGuard — Drug Knowledge & Clinical Decision Support (CDS) API
-  version: 1.0.0
+  version: 1.1.0
   description: >
     Stateless, PHI-free Drug Knowledge and Clinical Decision Support (CDS) API built on
     ISO IDMP / RxNorm canonical modeling, UCUM standardized units, and transparent Clinical Rules-as-Code.
@@ -85,16 +85,44 @@ paths:
       responses:
         "200":
           description: Ranked matching clinical drugs
+  /v1/drugs/rxcui/{rxcui}:
+    get:
+      summary: Get canonical clinical drug by stable RxNorm SCD RxCUI (survives dataset snapshot upgrades)
+      parameters:
+        - { name: rxcui, in: path, required: true, schema: { type: string, example: "860975" } }
+        - { name: include, in: query, schema: { type: string, example: "ingredients,products,monograph" } }
+        - { name: country, in: query, schema: { type: string, example: "US" } }
+        - { name: products_limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+      responses:
+        "200":
+          description: Clinical drug detail
+        "404":
+          $ref: "#/components/responses/ProblemDetails"
   /v1/drugs/{id}:
     get:
       summary: Get canonical clinical drug with M:N ingredients, Basis of Strength, and marketed products
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
-        - { name: include, in: query, schema: { type: string, example: "ingredients,products" } }
+        - { name: include, in: query, schema: { type: string, example: "ingredients,products,monograph" } }
         - { name: country, in: query, schema: { type: string, example: "US" } }
+        - { name: products_limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
       responses:
         "200":
           description: Clinical drug detail
+        "404":
+          $ref: "#/components/responses/ProblemDetails"
+  /v1/drugs/{id}/products:
+    get:
+      summary: List paginated marketed products and packages (NDC/DIN) for a clinical drug
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: country, in: query, schema: { type: string, minLength: 2, maxLength: 2 } }
+        - { name: include, in: query, schema: { type: string, example: "monograph" } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: Paginated marketed products with batched package codes
         "404":
           $ref: "#/components/responses/ProblemDetails"
   /v1/substances/{id}:
