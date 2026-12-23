@@ -35,6 +35,7 @@ type Service struct {
 	pool  *pgxpool.Pool
 	q     *sqlcgen.Queries
 	cache Cache
+	rules *ruleCache
 }
 
 func NewService(pool *pgxpool.Pool, cache Cache) *Service {
@@ -42,6 +43,7 @@ func NewService(pool *pgxpool.Pool, cache Cache) *Service {
 		pool:  pool,
 		q:     sqlcgen.New(pool),
 		cache: cache,
+		rules: newRuleCache(),
 	}
 }
 
@@ -145,6 +147,7 @@ type DrugIngredientDetail struct {
 	INNName             string          `json:"inn_name"`
 	DisplayName         string          `json:"display_name"`
 	SubstanceType       string          `json:"substance_type"`
+	CDSCoverage         string          `json:"cds_coverage"`
 	BasisOfStrengthName string          `json:"basis_of_strength_name,omitempty"`
 	NumeratorValue      decimal.Decimal `json:"numerator_value"`
 	NumeratorUCUM       string          `json:"numerator_ucum"`
@@ -176,16 +179,47 @@ type DrugDetail struct {
 	Provenance     json.RawMessage        `json:"provenance"`
 	Ingredients    []DrugIngredientDetail `json:"ingredients,omitempty"`
 	Products       []ProductDetail        `json:"products,omitempty"`
+	TotalProducts  *int64                 `json:"total_products,omitempty"`
 }
 
-func (s *Service) GetDrugByID(ctx context.Context, id uuid.UUID, includeIngredients, includeProducts bool, countryCode string) (*DrugDetail, error) {
+type DrugLookupOptions struct {
+	IncludeIngredients bool
+	IncludeProducts    bool
+	IncludeMonograph   bool
+	CountryCode        string
+	ProductsLimit      int32
+}
+
+type DrugProductsPage struct {
+	DatasetVersion string          `json:"dataset_version"`
+	ClinicalDrugID uuid.UUID       `json:"clinical_drug_id"`
+	Total          int64           `json:"total"`
+	Limit          int32           `json:"limit"`
+	Offset         int32           `json:"offset"`
+	Count          int             `json:"count"`
+	Items          []ProductDetail `json:"items"`
+}
+
+func normalizeProductsLimit(limit int32) int32 {
+	if limit <= 0 {
+		return 25
+	}
+	if limit > 100 {
+		return 100
+	}
+	return limit
+}
+
+func (s *Service) GetDrugByID(ctx context.Context, id uuid.UUID, opts DrugLookupOptions) (*DrugDetail, error) {
 	ver, err := s.activeVersionID(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	normCountry := strings.ToUpper(strings.TrimSpace(countryCode))
-	cacheKey := fmt.Sprintf("rxguard:v:%s:drug:%s:ing:%t:prod:%t:cc:%s", ver, id.String(), includeIngredients, includeProducts, normCountry)
+	normCountry := strings.ToUpper(strings.TrimSpace(opts.CountryCode))
+	prodLimit := normalizeProductsLimit(opts.ProductsLimit)
+	cacheKey := fmt.Sprintf("rxguard:v:%s:drug:%s:ing:%t:prod:%t:mono:%t:pl:%d:cc:%s",
+		ver, id.String(), opts.IncludeIngredients, opts.IncludeProducts, opts.IncludeMonograph, prodLimit, normCountry)
 	if s.cache != nil {
 		if raw, ok, err := s.cache.Get(ctx, cacheKey); err == nil && ok {
 			var cached DrugDetail
@@ -206,67 +240,9 @@ func (s *Service) GetDrugByID(ctx context.Context, id uuid.UUID, includeIngredie
 		return nil, fmt.Errorf("get clinical drug: %w", err)
 	}
 
-	out := &DrugDetail{
-		DatasetVersion: ver,
-		ClinicalDrugID: row.ClinicalDrugID,
-		RxCUI:          row.Rxcui.String,
-		CanonicalName:  row.CanonicalName,
-		DosageForm:     row.DosageForm,
-		Route:          row.Route,
-		IsCombination:  row.IsCombination,
-		Provenance:     json.RawMessage(row.Provenance),
-	}
-
-	if includeIngredients {
-		ings, err := s.q.GetClinicalDrugIngredients(ctx, id)
-		if err != nil {
-			return nil, fmt.Errorf("get clinical drug ingredients: %w", err)
-		}
-		out.Ingredients = make([]DrugIngredientDetail, 0, len(ings))
-		for _, ing := range ings {
-			out.Ingredients = append(out.Ingredients, DrugIngredientDetail{
-				SubstanceID:         ing.SubstanceID,
-				UNII:                ing.SubstanceUnii.String,
-				INNName:             ing.SubstanceInnName,
-				DisplayName:         ing.SubstanceDisplayName,
-				SubstanceType:       ing.SubstanceType,
-				BasisOfStrengthName: ing.BasisOfStrengthName.String,
-				NumeratorValue:      ing.NumeratorValue,
-				NumeratorUCUM:       ing.NumeratorUcum,
-				DenominatorValue:    ing.DenominatorValue,
-				DenominatorUCUM:     ing.DenominatorUcum,
-			})
-		}
-	}
-
-	if includeProducts {
-		prods, err := s.q.GetProductsByClinicalDrug(ctx, sqlcgen.GetProductsByClinicalDrugParams{
-			ClinicalDrugID:   id,
-			DatasetVersionID: ver,
-			CountryCode:      toPgText(normCountry),
-		})
-		if err != nil {
-			return nil, fmt.Errorf("get products: %w", err)
-		}
-		out.Products = make([]ProductDetail, 0, len(prods))
-		for _, p := range prods {
-			pkgs, err := s.q.GetPackagesByProductID(ctx, p.ProductID)
-			if err != nil {
-				return nil, fmt.Errorf("get packages: %w", err)
-			}
-			out.Products = append(out.Products, ProductDetail{
-				ProductID:         p.ProductID,
-				CountryCode:       strings.TrimSpace(p.CountryCode),
-				BrandName:         p.BrandName,
-				IsGeneric:         p.IsGeneric,
-				ManufacturerName:  p.ManufacturerName.String,
-				RegulatoryAgency:  p.RegulatoryAgency,
-				MarketingStatus:   p.MarketingStatus,
-				ApprovalNumber:    p.ApprovalNumber.String,
-				MonographSections: json.RawMessage(p.MonographSections),
-				Packages:          pkgs,
-			})
-		}
+	out, err := s.hydrateDrugDetail(ctx, ver, row, opts, normCountry, prodLimit)
+	if err != nil {
+		return nil, err
 	}
 
 	if s.cache != nil {
@@ -278,21 +254,237 @@ func (s *Service) GetDrugByID(ctx context.Context, id uuid.UUID, includeIngredie
 	return out, nil
 }
 
+// GetDrugByRxCUI resolves a clinical drug by its stable RxNorm SCD RxCUI across snapshot upgrades.
+func (s *Service) GetDrugByRxCUI(ctx context.Context, rxcui string, opts DrugLookupOptions) (*DrugDetail, error) {
+	code := strings.TrimSpace(rxcui)
+	if code == "" {
+		return nil, fmt.Errorf("%w: rxcui is required", ErrInvalidInput)
+	}
+	ver, err := s.activeVersionID(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	normCountry := strings.ToUpper(strings.TrimSpace(opts.CountryCode))
+	prodLimit := normalizeProductsLimit(opts.ProductsLimit)
+	cacheKey := fmt.Sprintf("rxguard:v:%s:rxcui:%s:ing:%t:prod:%t:mono:%t:pl:%d:cc:%s",
+		ver, code, opts.IncludeIngredients, opts.IncludeProducts, opts.IncludeMonograph, prodLimit, normCountry)
+	if s.cache != nil {
+		if raw, ok, err := s.cache.Get(ctx, cacheKey); err == nil && ok {
+			var cached DrugDetail
+			if err := json.Unmarshal(raw, &cached); err == nil {
+				return &cached, nil
+			}
+		}
+	}
+
+	row, err := s.q.GetClinicalDrugByRxCUI(ctx, sqlcgen.GetClinicalDrugByRxCUIParams{
+		Rxcui:            toPgText(code),
+		DatasetVersionID: ver,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("get clinical drug by rxcui: %w", err)
+	}
+
+	out, err := s.hydrateDrugDetail(ctx, ver, sqlcgen.GetClinicalDrugByIDRow(row), opts, normCountry, prodLimit)
+	if err != nil {
+		return nil, err
+	}
+
+	if s.cache != nil {
+		if b, err := json.Marshal(out); err == nil {
+			_ = s.cache.Set(ctx, cacheKey, b, 15*time.Minute)
+		}
+	}
+
+	return out, nil
+}
+
+// ListDrugProducts returns a paginated list of marketed products and batched packages for a clinical drug.
+func (s *Service) ListDrugProducts(ctx context.Context, id uuid.UUID, countryCode string, includeMonograph bool, limit, offset int32) (*DrugProductsPage, error) {
+	ver, err := s.activeVersionID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.q.GetClinicalDrugByID(ctx, sqlcgen.GetClinicalDrugByIDParams{
+		ClinicalDrugID:   id,
+		DatasetVersionID: ver,
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("verify clinical drug: %w", err)
+	}
+
+	normCountry := strings.ToUpper(strings.TrimSpace(countryCode))
+	limit = normalizeProductsLimit(limit)
+	if offset < 0 {
+		offset = 0
+	}
+
+	total, err := s.q.CountProductsByClinicalDrug(ctx, sqlcgen.CountProductsByClinicalDrugParams{
+		ClinicalDrugID:   id,
+		DatasetVersionID: ver,
+		CountryCode:      toPgText(normCountry),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("count products: %w", err)
+	}
+
+	prods, err := s.q.GetProductsByClinicalDrugPaginated(ctx, sqlcgen.GetProductsByClinicalDrugPaginatedParams{
+		ClinicalDrugID:   id,
+		DatasetVersionID: ver,
+		CountryCode:      toPgText(normCountry),
+		PageLimit:        limit,
+		PageOffset:       offset,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list products paginated: %w", err)
+	}
+
+	items, err := s.hydrateProducts(ctx, prods, includeMonograph)
+	if err != nil {
+		return nil, err
+	}
+
+	return &DrugProductsPage{
+		DatasetVersion: ver,
+		ClinicalDrugID: id,
+		Total:          total,
+		Limit:          limit,
+		Offset:         offset,
+		Count:          len(items),
+		Items:          items,
+	}, nil
+}
+
+func (s *Service) hydrateDrugDetail(ctx context.Context, ver string, row sqlcgen.GetClinicalDrugByIDRow, opts DrugLookupOptions, normCountry string, prodLimit int32) (*DrugDetail, error) {
+	out := &DrugDetail{
+		DatasetVersion: ver,
+		ClinicalDrugID: row.ClinicalDrugID,
+		RxCUI:          row.Rxcui.String,
+		CanonicalName:  row.CanonicalName,
+		DosageForm:     row.DosageForm,
+		Route:          row.Route,
+		IsCombination:  row.IsCombination,
+		Provenance:     json.RawMessage(row.Provenance),
+	}
+
+	if opts.IncludeIngredients {
+		ings, err := s.q.GetClinicalDrugIngredients(ctx, row.ClinicalDrugID)
+		if err != nil {
+			return nil, fmt.Errorf("get clinical drug ingredients: %w", err)
+		}
+		out.Ingredients = make([]DrugIngredientDetail, 0, len(ings))
+		for _, ing := range ings {
+			out.Ingredients = append(out.Ingredients, DrugIngredientDetail{
+				SubstanceID:         ing.SubstanceID,
+				UNII:                ing.SubstanceUnii.String,
+				INNName:             ing.SubstanceInnName,
+				DisplayName:         ing.SubstanceDisplayName,
+				SubstanceType:       ing.SubstanceType,
+				CDSCoverage:         ing.EffectiveCdsCoverage,
+				BasisOfStrengthName: ing.BasisOfStrengthName.String,
+				NumeratorValue:      ing.NumeratorValue,
+				NumeratorUCUM:       ing.NumeratorUcum,
+				DenominatorValue:    ing.DenominatorValue,
+				DenominatorUCUM:     ing.DenominatorUcum,
+			})
+		}
+	}
+
+	if opts.IncludeProducts {
+		total, err := s.q.CountProductsByClinicalDrug(ctx, sqlcgen.CountProductsByClinicalDrugParams{
+			ClinicalDrugID:   row.ClinicalDrugID,
+			DatasetVersionID: ver,
+			CountryCode:      toPgText(normCountry),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("count products: %w", err)
+		}
+		prods, err := s.q.GetProductsByClinicalDrugPaginated(ctx, sqlcgen.GetProductsByClinicalDrugPaginatedParams{
+			ClinicalDrugID:   row.ClinicalDrugID,
+			DatasetVersionID: ver,
+			CountryCode:      toPgText(normCountry),
+			PageLimit:        prodLimit,
+			PageOffset:       0,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("get products: %w", err)
+		}
+		items, err := s.hydrateProducts(ctx, prods, opts.IncludeMonograph)
+		if err != nil {
+			return nil, err
+		}
+		out.Products = items
+		out.TotalProducts = &total
+	}
+
+	return out, nil
+}
+
+func (s *Service) hydrateProducts(ctx context.Context, prods []sqlcgen.GetProductsByClinicalDrugPaginatedRow, includeMonograph bool) ([]ProductDetail, error) {
+	if len(prods) == 0 {
+		return []ProductDetail{}, nil
+	}
+
+	prodIDs := make([]uuid.UUID, 0, len(prods))
+	for _, p := range prods {
+		prodIDs = append(prodIDs, p.ProductID)
+	}
+	allPkgs, err := s.q.GetPackagesByProductIDs(ctx, prodIDs)
+	if err != nil {
+		return nil, fmt.Errorf("batch get packages: %w", err)
+	}
+	pkgsByProd := make(map[uuid.UUID][]sqlcgen.ProductPackage, len(prods))
+	for _, pkg := range allPkgs {
+		pkgsByProd[pkg.ProductID] = append(pkgsByProd[pkg.ProductID], pkg)
+	}
+
+	out := make([]ProductDetail, 0, len(prods))
+	for _, p := range prods {
+		pkgs := pkgsByProd[p.ProductID]
+		if pkgs == nil {
+			pkgs = []sqlcgen.ProductPackage{}
+		}
+		detail := ProductDetail{
+			ProductID:        p.ProductID,
+			CountryCode:      strings.TrimSpace(p.CountryCode),
+			BrandName:        p.BrandName,
+			IsGeneric:        p.IsGeneric,
+			ManufacturerName: p.ManufacturerName.String,
+			RegulatoryAgency: p.RegulatoryAgency,
+			MarketingStatus:  p.MarketingStatus,
+			ApprovalNumber:   p.ApprovalNumber.String,
+			Packages:         pkgs,
+		}
+		if includeMonograph && len(p.MonographSections) > 0 && string(p.MonographSections) != "{}" {
+			detail.MonographSections = json.RawMessage(p.MonographSections)
+		}
+		out = append(out, detail)
+	}
+	return out, nil
+}
+
 type SubstanceDetail struct {
-	DatasetVersion   string                                `json:"dataset_version"`
-	SubstanceID      uuid.UUID                             `json:"substance_id"`
-	UNII             string                                `json:"unii,omitempty"`
-	CASNumber        string                                `json:"cas_number,omitempty"`
-	INNName          string                                `json:"inn_name"`
-	DisplayName      string                                `json:"display_name"`
-	SubstanceType    string                                `json:"substance_type"`
-	ParentMoietyID   *uuid.UUID                            `json:"parent_moiety_id,omitempty"`
-	MolecularFormula string                                `json:"molecular_formula,omitempty"`
-	MolecularWeight  *decimal.Decimal                      `json:"molecular_weight,omitempty"`
-	PKProfile        json.RawMessage                       `json:"pk_profile"`
-	ClinicalFlags    json.RawMessage                       `json:"clinical_flags"`
-	Classes          []sqlcgen.GetClassesBySubstanceIDRow  `json:"classes"`
-	ChildSalts       []sqlcgen.GetChildSaltsByMoietyIDRow  `json:"child_salts"`
+	DatasetVersion   string                               `json:"dataset_version"`
+	SubstanceID      uuid.UUID                            `json:"substance_id"`
+	UNII             string                               `json:"unii,omitempty"`
+	CASNumber        string                               `json:"cas_number,omitempty"`
+	INNName          string                               `json:"inn_name"`
+	DisplayName      string                               `json:"display_name"`
+	SubstanceType    string                               `json:"substance_type"`
+	CDSCoverage      string                               `json:"cds_coverage"`
+	ParentMoietyID   *uuid.UUID                           `json:"parent_moiety_id,omitempty"`
+	MolecularFormula string                               `json:"molecular_formula,omitempty"`
+	MolecularWeight  *decimal.Decimal                     `json:"molecular_weight,omitempty"`
+	PKProfile        json.RawMessage                      `json:"pk_profile"`
+	ClinicalFlags    json.RawMessage                      `json:"clinical_flags"`
+	Classes          []sqlcgen.GetClassesBySubstanceIDRow `json:"classes"`
+	ChildSalts       []sqlcgen.GetChildSaltsByMoietyIDRow `json:"child_salts"`
 }
 
 func (s *Service) GetSubstanceByID(ctx context.Context, id uuid.UUID) (*SubstanceDetail, error) {
@@ -341,6 +533,7 @@ func (s *Service) GetSubstanceByID(ctx context.Context, id uuid.UUID) (*Substanc
 		INNName:          row.InnName,
 		DisplayName:      row.DisplayName,
 		SubstanceType:    row.SubstanceType,
+		CDSCoverage:      row.CdsCoverage,
 		MolecularFormula: row.MolecularFormula.String,
 		PKProfile:        json.RawMessage(row.PkProfile),
 		ClinicalFlags:    json.RawMessage(row.ClinicalFlags),
@@ -445,14 +638,16 @@ func (s *Service) ResolveCodes(ctx context.Context, inputs []CodeInput) (*Resolv
 }
 
 type InteractionCheckResponse struct {
-	DatasetVersion       string               `json:"dataset_version"`
-	EvaluatedAt          time.Time            `json:"evaluated_at"`
-	IncompleteEvaluation bool                 `json:"incomplete_evaluation"`
-	UnmappedInputs       []ddi.UnmappedInput  `json:"unmapped_inputs"`
-	HighestSeverity      ddi.Severity         `json:"highest_severity"`
-	TotalFound           int                  `json:"total_found"`
-	Alerts               []ddi.Alert          `json:"alerts"`
-	Disclaimer           string               `json:"disclaimer"`
+	DatasetVersion        string                 `json:"dataset_version"`
+	EvaluatedAt           time.Time              `json:"evaluated_at"`
+	IncompleteEvaluation  bool                   `json:"incomplete_evaluation"`
+	UnmappedInputs        []ddi.UnmappedInput    `json:"unmapped_inputs"`
+	UnscreenedMedications []UnscreenedMedication `json:"unscreened_medications"`
+	CoverageSummary       CoverageSummary        `json:"coverage_summary"`
+	HighestSeverity       ddi.Severity           `json:"highest_severity"`
+	TotalFound            int                    `json:"total_found"`
+	Alerts                []ddi.Alert            `json:"alerts"`
+	Disclaimer            string                 `json:"disclaimer"`
 }
 
 // CheckInteractions resolves clinical codes into active moieties & ATC classes and runs the pure DDI engine.
@@ -465,164 +660,38 @@ func (s *Service) CheckInteractions(ctx context.Context, inputs []CodeInput) (*I
 		return nil, err
 	}
 
-	meds := make([]ddi.MedicationContext, 0, len(inputs))
-	unmapped := []ddi.UnmappedInput{}
-
-	for i, in := range inputs {
-		sys := strings.ToUpper(strings.TrimSpace(in.System))
-		code := strings.TrimSpace(in.Code)
-		norm := code
-		if sys == "NDC" {
-			n, err := terminology.NormalizeNDC(code)
-			if err != nil {
-				unmapped = append(unmapped, ddi.UnmappedInput{
-					Field:  fmt.Sprintf("medications[%d]", i),
-					System: sys,
-					Code:   code,
-					Reason: "invalid_ndc_format",
-				})
-				continue
-			}
-			norm = n
-		}
-
-		matches, err := s.q.ResolveExternalCode(ctx, sqlcgen.ResolveExternalCodeParams{
-			DatasetVersionID: ver,
-			CodeSystem:       sys,
-			CodeValue:        norm,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("resolve medication %s:%s: %w", sys, norm, err)
-		}
-		if len(matches) == 0 {
-			unmapped = append(unmapped, ddi.UnmappedInput{
-				Field:  fmt.Sprintf("medications[%d]", i),
-				System: sys,
-				Code:   code,
-				Reason: "code_not_found",
-			})
-			continue
-		}
-
-		medCtx, err := s.expandMatchToMedicationContext(ctx, ver, sys+":"+code, matches)
-		if err != nil {
-			return nil, err
-		}
-		meds = append(meds, medCtx)
+	medInputs := make([]MedicationInput, 0, len(inputs))
+	for _, in := range inputs {
+		medInputs = append(medInputs, MedicationInput{System: in.System, Code: in.Code})
 	}
-
-	rawRules, err := s.q.ListInteractionRulesByVersion(ctx, ver)
+	resolved, unmapped, err := s.resolveMedicationInputs(ctx, ver, medInputs)
 	if err != nil {
-		return nil, fmt.Errorf("list interaction rules: %w", err)
+		return nil, err
 	}
-	rules := make([]ddi.Rule, 0, len(rawRules))
-	for _, rr := range rawRules {
-		ms, cits, err := ddi.ParseRuleSpec(rr.MatchSpec, rr.Citations)
-		if err != nil {
-			return nil, fmt.Errorf("parse rule %s: %w", rr.RuleID, err)
-		}
-		rules = append(rules, ddi.Rule{
-			RuleID:            rr.RuleID,
-			RuleKind:          rr.RuleKind,
-			Severity:          ddi.Severity(rr.Severity),
-			EvidenceLevel:     rr.EvidenceLevel,
-			MechanismCategory: rr.MechanismCategory,
-			Directionality:    rr.Directionality,
-			MatchSpec:         ms,
-			ClinicalEffects:   rr.ClinicalEffects,
-			Management:        rr.Management,
-			Citations:         cits,
-		})
+	atcBySub, _, err := s.batchLoadClasses(ctx, resolved, nil)
+	if err != nil {
+		return nil, err
+	}
+	ruleset, err := s.getRuleset(ctx, ver)
+	if err != nil {
+		return nil, err
 	}
 
-	eval := ddi.Evaluate(meds, rules, unmapped)
+	meds := buildDDIMedContexts(resolved, atcBySub)
+	eval := ddi.Evaluate(meds, ruleset.ddiRules, unmapped)
+	unscreened, covSummary := summarizeCoverage(resolved, unmapped)
+
 	return &InteractionCheckResponse{
-		DatasetVersion:       ver,
-		EvaluatedAt:          time.Now().UTC(),
-		IncompleteEvaluation: eval.IncompleteEvaluation,
-		UnmappedInputs:       eval.UnmappedInputs,
-		HighestSeverity:      eval.HighestSeverity,
-		TotalFound:           eval.TotalFound,
-		Alerts:               eval.Alerts,
-		Disclaimer:           ClinicalDisclaimer,
-	}, nil
-}
-
-func (s *Service) expandMatchToMedicationContext(ctx context.Context, ver, inputCode string, matches []sqlcgen.ResolveExternalCodeRow) (ddi.MedicationContext, error) {
-	// Prefer clinical_drug match (carries route + full M:N ingredients), fallback to substance
-	for _, m := range matches {
-		if m.EntityType == "clinical_drug" {
-			cd, err := s.q.GetClinicalDrugByID(ctx, sqlcgen.GetClinicalDrugByIDParams{
-				ClinicalDrugID:   m.EntityID,
-				DatasetVersionID: ver,
-			})
-			if err != nil {
-				return ddi.MedicationContext{}, err
-			}
-			ings, err := s.q.GetClinicalDrugIngredients(ctx, m.EntityID)
-			if err != nil {
-				return ddi.MedicationContext{}, err
-			}
-			uniis := []string{}
-			atcs := []string{}
-			for _, ing := range ings {
-				if ing.SubstanceUnii.Valid {
-					uniis = append(uniis, ing.SubstanceUnii.String)
-				}
-				// Also include parent moiety UNII when ingredient is a salt (e.g. amlodipine besylate -> amlodipine)
-				if ing.ParentMoietyID.Valid {
-					if parent, err := s.q.GetSubstanceByID(ctx, sqlcgen.GetSubstanceByIDParams{
-						SubstanceID:      ing.ParentMoietyID.UUID,
-						DatasetVersionID: ver,
-					}); err == nil && parent.Unii.Valid {
-						uniis = append(uniis, parent.Unii.String)
-					}
-				}
-				classes, err := s.q.GetClassesBySubstanceID(ctx, ing.SubstanceID)
-				if err == nil {
-					for _, c := range classes {
-						if c.System == "WHO_ATC" {
-							atcs = append(atcs, c.Code)
-						}
-					}
-				}
-			}
-			return ddi.MedicationContext{
-				InputCode:      inputCode,
-				DisplayName:    cd.CanonicalName,
-				Route:          cd.Route,
-				SubstanceUNIIs: uniis,
-				ATCCodes:       atcs,
-			}, nil
-		}
-	}
-
-	// Substance-level match (e.g. UNII or ATC input)
-	m := matches[0]
-	sub, err := s.q.GetSubstanceByID(ctx, sqlcgen.GetSubstanceByIDParams{
-		SubstanceID:      m.EntityID,
-		DatasetVersionID: ver,
-	})
-	if err != nil {
-		return ddi.MedicationContext{}, err
-	}
-	uniis := []string{}
-	if sub.Unii.Valid {
-		uniis = append(uniis, sub.Unii.String)
-	}
-	atcs := []string{}
-	classes, _ := s.q.GetClassesBySubstanceID(ctx, sub.SubstanceID)
-	for _, c := range classes {
-		if c.System == "WHO_ATC" {
-			atcs = append(atcs, c.Code)
-		}
-	}
-	return ddi.MedicationContext{
-		InputCode:      inputCode,
-		DisplayName:    sub.DisplayName,
-		Route:          "ORAL", // Default systemic assumption when substance-only code supplied
-		SubstanceUNIIs: uniis,
-		ATCCodes:       atcs,
+		DatasetVersion:        ver,
+		EvaluatedAt:           time.Now().UTC(),
+		IncompleteEvaluation:  eval.IncompleteEvaluation || len(unscreened) > 0,
+		UnmappedInputs:        eval.UnmappedInputs,
+		UnscreenedMedications: unscreened,
+		CoverageSummary:       covSummary,
+		HighestSeverity:       eval.HighestSeverity,
+		TotalFound:            eval.TotalFound,
+		Alerts:                eval.Alerts,
+		Disclaimer:            ClinicalDisclaimer,
 	}, nil
 }
 

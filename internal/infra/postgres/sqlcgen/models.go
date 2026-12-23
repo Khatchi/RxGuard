@@ -45,6 +45,8 @@ type ClinicalDrug struct {
 	Provenance       []byte      `json:"provenance"`
 	SearchVector     interface{} `json:"search_vector"`
 	CreatedAt        time.Time   `json:"created_at"`
+	SearchDocument   string      `json:"search_document"`
+	SearchVectorAll  interface{} `json:"search_vector_all"`
 }
 
 type ClinicalDrugIngredient struct {
@@ -174,6 +176,7 @@ type Substance struct {
 	Provenance       []byte              `json:"provenance"`
 	SearchVector     interface{}         `json:"search_vector"`
 	CreatedAt        time.Time           `json:"created_at"`
+	CdsCoverage      string              `json:"cds_coverage"`
 }
 
 type SubstanceClass struct {

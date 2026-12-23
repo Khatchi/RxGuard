@@ -24,7 +24,10 @@ import (
 	"github.com/Khatchi/rxguard/internal/infra/postgres/sqlcgen"
 	redisinfra "github.com/Khatchi/rxguard/internal/infra/redis"
 	httpapi "github.com/Khatchi/rxguard/internal/transport/http"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
+	"github.com/shopspring/decimal"
 )
 
 func TestRxGuardEndToEnd(t *testing.T) {
@@ -261,6 +264,129 @@ func TestRxGuardEndToEnd(t *testing.T) {
 		if !strings.Contains(mText, metricName) {
 			t.Fatalf("expected Prometheus metric %q in /metrics output", metricName)
 		}
+	}
+
+	// 8. Stable RxCUI lookup + paginated /products + GIN-indexed typo search
+	rRx, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/drugs/rxcui/860975?include=ingredients,products", nil)
+	rRx.Header.Set("X-API-Key", devKey.Plaintext)
+	resRx, err := http.DefaultClient.Do(rRx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var metDetail app.DrugDetail
+	_ = json.NewDecoder(resRx.Body).Decode(&metDetail)
+	resRx.Body.Close()
+	if resRx.StatusCode != http.StatusOK || metDetail.RxCUI != "860975" || len(metDetail.Ingredients) == 0 || metDetail.Ingredients[0].CDSCoverage != "full" {
+		t.Fatalf("unexpected RxCUI lookup: status=%d detail=%+v", resRx.StatusCode, metDetail)
+	}
+
+	rProd, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/drugs/"+sr.Items[0].ClinicalDrugID.String()+"/products?limit=1&offset=0", nil)
+	rProd.Header.Set("X-API-Key", devKey.Plaintext)
+	resProd, err := http.DefaultClient.Do(rProd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prodPage app.DrugProductsPage
+	_ = json.NewDecoder(resProd.Body).Decode(&prodPage)
+	resProd.Body.Close()
+	if resProd.StatusCode != http.StatusOK || prodPage.Count != 1 || prodPage.Total < 2 {
+		t.Fatalf("unexpected paginated products: status=%d page=%+v", resProd.StatusCode, prodPage)
+	}
+
+	rTypo, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/drugs/search?q=simvasttin", nil)
+	rTypo.Header.Set("X-API-Key", devKey.Plaintext)
+	resTypo, err := http.DefaultClient.Do(rTypo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var srTypo app.SearchResult
+	_ = json.NewDecoder(resTypo.Body).Decode(&srTypo)
+	resTypo.Body.Close()
+	if resTypo.StatusCode != http.StatusOK || len(srTypo.Items) == 0 {
+		t.Fatalf("expected fuzzy typo match for simvasttin, got status=%d items=%+v", resTypo.StatusCode, srTypo.Items)
+	}
+
+	// 9. Bulk pgx.CopyFrom catalog_only drug -> CDS returns explicit unscreened_medications + incomplete_evaluation=true
+	catSubID := uuid.New()
+	catDrugID := uuid.New()
+	catUNII := "TESTCAT001"
+	catRxCUI := "9999991"
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := etl.CopySubstances(ctx, tx, []etl.BulkSubstanceRow{{
+		SubstanceID:      catSubID,
+		DatasetVersionID: summary.VersionID,
+		UNII:             &catUNII,
+		INNName:          "catalogonlydrug",
+		DisplayName:      "CatalogOnlyDrug",
+		SubstanceType:    "moiety",
+		CDSCoverage:      "catalog_only",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := etl.CopyClinicalDrugs(ctx, tx, []etl.BulkClinicalDrugRow{{
+		ClinicalDrugID:   catDrugID,
+		DatasetVersionID: summary.VersionID,
+		RxCUI:            &catRxCUI,
+		CanonicalName:    "CatalogOnlyDrug 10 MG Oral Tablet",
+		DosageForm:       "Oral Tablet",
+		Route:            "ORAL",
+		SearchDocument:   "CatalogOnlyDrug 10 MG Oral Tablet catalogonlydrug",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := etl.CopyClinicalDrugIngredients(ctx, tx, []etl.BulkIngredientRow{{
+		ClinicalDrugID:   catDrugID,
+		SubstanceID:      catSubID,
+		NumeratorValue:   decimal.NewFromInt(10),
+		NumeratorUCUM:    "mg",
+		DenominatorValue: decimal.NewFromInt(1),
+		DenominatorUCUM:  "1",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := etl.CopyExternalCodes(ctx, tx, []etl.BulkExternalCodeRow{{
+		DatasetVersionID: summary.VersionID,
+		CodeSystem:       "RXNORM",
+		CodeValue:        catRxCUI,
+		EntityType:       "clinical_drug",
+		EntityID:         catDrugID,
+		IsPrimary:        true,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	rCov, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/cds/regimen-review",
+		bytes.NewBufferString(`{"medications":[{"system":"RXNORM","code":"9999991"}]}`))
+	rCov.Header.Set("Content-Type", "application/json")
+	rCov.Header.Set("X-API-Key", devKey.Plaintext)
+	resCov, err := http.DefaultClient.Do(rCov)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var covParsed app.RegimenReviewResponse
+	_ = json.NewDecoder(resCov.Body).Decode(&covParsed)
+	resCov.Body.Close()
+	if resCov.StatusCode != http.StatusOK {
+		t.Fatalf("catalog_only regimen-review status = %d, want 200", resCov.StatusCode)
+	}
+	if !covParsed.IncompleteEvaluation || len(covParsed.UnmappedInputs) != 0 || len(covParsed.UnscreenedMedications) != 1 || covParsed.CoverageSummary.CatalogOnlyCount != 1 {
+		t.Fatalf("expected transparent catalog_only coverage warning, got %+v", covParsed)
+	}
+
+	// 10. Snapshot pruning preserves active version cleanly
+	pruneRes, err := etl.PruneSnapshots(ctx, pool, 1)
+	if err != nil {
+		t.Fatalf("PruneSnapshots failed: %v", err)
+	}
+	if len(pruneRes.KeptVersions) != 1 || pruneRes.KeptVersions[0] != summary.VersionID {
+		t.Fatalf("expected active version %s kept, got %+v", summary.VersionID, pruneRes)
 	}
 }
 

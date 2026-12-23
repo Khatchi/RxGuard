@@ -150,7 +150,7 @@ SELECT
     substance_id, dataset_version_id, unii, cas_number, inchikey,
     inn_name, display_name, substance_type, parent_moiety_id,
     molecular_formula, molecular_weight, pk_profile, clinical_flags,
-    provenance, created_at
+    cds_coverage, provenance, created_at
 FROM substances
 WHERE substance_id = $1 AND dataset_version_id = $2
 `
@@ -174,6 +174,7 @@ type GetSubstanceByIDRow struct {
 	MolecularWeight  decimal.NullDecimal `json:"molecular_weight"`
 	PkProfile        []byte              `json:"pk_profile"`
 	ClinicalFlags    []byte              `json:"clinical_flags"`
+	CdsCoverage      string              `json:"cds_coverage"`
 	Provenance       []byte              `json:"provenance"`
 	CreatedAt        time.Time           `json:"created_at"`
 }
@@ -195,6 +196,7 @@ func (q *Queries) GetSubstanceByID(ctx context.Context, arg GetSubstanceByIDPara
 		&i.MolecularWeight,
 		&i.PkProfile,
 		&i.ClinicalFlags,
+		&i.CdsCoverage,
 		&i.Provenance,
 		&i.CreatedAt,
 	)
@@ -290,5 +292,23 @@ type LinkSubstanceClassParams struct {
 
 func (q *Queries) LinkSubstanceClass(ctx context.Context, arg LinkSubstanceClassParams) error {
 	_, err := q.db.Exec(ctx, linkSubstanceClass, arg.SubstanceID, arg.ClassID)
+	return err
+}
+
+const setSubstancesCoverage = `-- name: SetSubstancesCoverage :exec
+UPDATE substances
+SET cds_coverage = $1
+WHERE dataset_version_id = $2
+  AND substance_id = ANY($3::uuid[])
+`
+
+type SetSubstancesCoverageParams struct {
+	CdsCoverage      string      `json:"cds_coverage"`
+	DatasetVersionID string      `json:"dataset_version_id"`
+	SubstanceIds     []uuid.UUID `json:"substance_ids"`
+}
+
+func (q *Queries) SetSubstancesCoverage(ctx context.Context, arg SetSubstancesCoverageParams) error {
+	_, err := q.db.Exec(ctx, setSubstancesCoverage, arg.CdsCoverage, arg.DatasetVersionID, arg.SubstanceIds)
 	return err
 }

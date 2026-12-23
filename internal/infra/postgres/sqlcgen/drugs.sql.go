@@ -14,6 +14,27 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+const countProductsByClinicalDrug = `-- name: CountProductsByClinicalDrug :one
+SELECT COUNT(*)::bigint AS total_count
+FROM products
+WHERE clinical_drug_id = $1
+  AND dataset_version_id = $2
+  AND ($3::char(2) IS NULL OR country_code = $3)
+`
+
+type CountProductsByClinicalDrugParams struct {
+	ClinicalDrugID   uuid.UUID   `json:"clinical_drug_id"`
+	DatasetVersionID string      `json:"dataset_version_id"`
+	CountryCode      pgtype.Text `json:"country_code"`
+}
+
+func (q *Queries) CountProductsByClinicalDrug(ctx context.Context, arg CountProductsByClinicalDrugParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countProductsByClinicalDrug, arg.ClinicalDrugID, arg.DatasetVersionID, arg.CountryCode)
+	var total_count int64
+	err := row.Scan(&total_count)
+	return total_count, err
+}
+
 const getClinicalDrugByID = `-- name: GetClinicalDrugByID :one
 SELECT
     clinical_drug_id, dataset_version_id, rxcui, canonical_name,
@@ -56,6 +77,48 @@ func (q *Queries) GetClinicalDrugByID(ctx context.Context, arg GetClinicalDrugBy
 	return i, err
 }
 
+const getClinicalDrugByRxCUI = `-- name: GetClinicalDrugByRxCUI :one
+SELECT
+    clinical_drug_id, dataset_version_id, rxcui, canonical_name,
+    dosage_form, route, is_combination, provenance, created_at
+FROM clinical_drugs
+WHERE rxcui = $1 AND dataset_version_id = $2
+`
+
+type GetClinicalDrugByRxCUIParams struct {
+	Rxcui            pgtype.Text `json:"rxcui"`
+	DatasetVersionID string      `json:"dataset_version_id"`
+}
+
+type GetClinicalDrugByRxCUIRow struct {
+	ClinicalDrugID   uuid.UUID   `json:"clinical_drug_id"`
+	DatasetVersionID string      `json:"dataset_version_id"`
+	Rxcui            pgtype.Text `json:"rxcui"`
+	CanonicalName    string      `json:"canonical_name"`
+	DosageForm       string      `json:"dosage_form"`
+	Route            string      `json:"route"`
+	IsCombination    bool        `json:"is_combination"`
+	Provenance       []byte      `json:"provenance"`
+	CreatedAt        time.Time   `json:"created_at"`
+}
+
+func (q *Queries) GetClinicalDrugByRxCUI(ctx context.Context, arg GetClinicalDrugByRxCUIParams) (GetClinicalDrugByRxCUIRow, error) {
+	row := q.db.QueryRow(ctx, getClinicalDrugByRxCUI, arg.Rxcui, arg.DatasetVersionID)
+	var i GetClinicalDrugByRxCUIRow
+	err := row.Scan(
+		&i.ClinicalDrugID,
+		&i.DatasetVersionID,
+		&i.Rxcui,
+		&i.CanonicalName,
+		&i.DosageForm,
+		&i.Route,
+		&i.IsCombination,
+		&i.Provenance,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getClinicalDrugIngredients = `-- name: GetClinicalDrugIngredients :many
 SELECT
     cdi.clinical_drug_id,
@@ -65,6 +128,8 @@ SELECT
     s.display_name AS substance_display_name,
     s.substance_type,
     s.parent_moiety_id,
+    s.cds_coverage,
+    COALESCE(pm.cds_coverage, s.cds_coverage)::text AS effective_cds_coverage,
     cdi.basis_of_strength_substance_id,
     bos.inn_name AS basis_of_strength_name,
     cdi.numerator_value,
@@ -73,6 +138,7 @@ SELECT
     cdi.denominator_ucum
 FROM clinical_drug_ingredients cdi
 JOIN substances s ON s.substance_id = cdi.substance_id
+LEFT JOIN substances pm ON pm.substance_id = s.parent_moiety_id
 LEFT JOIN substances bos ON bos.substance_id = cdi.basis_of_strength_substance_id
 WHERE cdi.clinical_drug_id = $1
 ORDER BY s.inn_name
@@ -86,6 +152,8 @@ type GetClinicalDrugIngredientsRow struct {
 	SubstanceDisplayName       string          `json:"substance_display_name"`
 	SubstanceType              string          `json:"substance_type"`
 	ParentMoietyID             uuid.NullUUID   `json:"parent_moiety_id"`
+	CdsCoverage                string          `json:"cds_coverage"`
+	EffectiveCdsCoverage       string          `json:"effective_cds_coverage"`
 	BasisOfStrengthSubstanceID uuid.NullUUID   `json:"basis_of_strength_substance_id"`
 	BasisOfStrengthName        pgtype.Text     `json:"basis_of_strength_name"`
 	NumeratorValue             decimal.Decimal `json:"numerator_value"`
@@ -111,6 +179,8 @@ func (q *Queries) GetClinicalDrugIngredients(ctx context.Context, clinicalDrugID
 			&i.SubstanceDisplayName,
 			&i.SubstanceType,
 			&i.ParentMoietyID,
+			&i.CdsCoverage,
+			&i.EffectiveCdsCoverage,
 			&i.BasisOfStrengthSubstanceID,
 			&i.BasisOfStrengthName,
 			&i.NumeratorValue,
@@ -137,6 +207,40 @@ ORDER BY code_system, package_code
 
 func (q *Queries) GetPackagesByProductID(ctx context.Context, productID uuid.UUID) ([]ProductPackage, error) {
 	rows, err := q.db.Query(ctx, getPackagesByProductID, productID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ProductPackage{}
+	for rows.Next() {
+		var i ProductPackage
+		if err := rows.Scan(
+			&i.PackageID,
+			&i.ProductID,
+			&i.CodeSystem,
+			&i.PackageCode,
+			&i.RawCode,
+			&i.PackageDescription,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getPackagesByProductIDs = `-- name: GetPackagesByProductIDs :many
+SELECT package_id, product_id, code_system, package_code, raw_code, package_description
+FROM product_packages
+WHERE product_id = ANY($1::uuid[])
+ORDER BY product_id, code_system, package_code
+`
+
+func (q *Queries) GetPackagesByProductIDs(ctx context.Context, productIds []uuid.UUID) ([]ProductPackage, error) {
+	rows, err := q.db.Query(ctx, getPackagesByProductIDs, productIds)
 	if err != nil {
 		return nil, err
 	}
@@ -205,6 +309,84 @@ func (q *Queries) GetProductsByClinicalDrug(ctx context.Context, arg GetProducts
 	items := []GetProductsByClinicalDrugRow{}
 	for rows.Next() {
 		var i GetProductsByClinicalDrugRow
+		if err := rows.Scan(
+			&i.ProductID,
+			&i.ClinicalDrugID,
+			&i.CountryCode,
+			&i.BrandName,
+			&i.IsGeneric,
+			&i.ManufacturerName,
+			&i.RegulatoryAgency,
+			&i.MarketingStatus,
+			&i.ApprovalNumber,
+			&i.ApprovalDate,
+			&i.ImprintData,
+			&i.MonographSections,
+			&i.Provenance,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getProductsByClinicalDrugPaginated = `-- name: GetProductsByClinicalDrugPaginated :many
+SELECT
+    product_id, clinical_drug_id, country_code, brand_name, is_generic,
+    manufacturer_name, regulatory_agency, marketing_status, approval_number,
+    approval_date, imprint_data, monograph_sections, provenance
+FROM products
+WHERE clinical_drug_id = $1
+  AND dataset_version_id = $2
+  AND ($3::char(2) IS NULL OR country_code = $3)
+ORDER BY is_generic ASC, brand_name ASC, product_id ASC
+LIMIT $5
+OFFSET $4
+`
+
+type GetProductsByClinicalDrugPaginatedParams struct {
+	ClinicalDrugID   uuid.UUID   `json:"clinical_drug_id"`
+	DatasetVersionID string      `json:"dataset_version_id"`
+	CountryCode      pgtype.Text `json:"country_code"`
+	PageOffset       int32       `json:"page_offset"`
+	PageLimit        int32       `json:"page_limit"`
+}
+
+type GetProductsByClinicalDrugPaginatedRow struct {
+	ProductID         uuid.UUID   `json:"product_id"`
+	ClinicalDrugID    uuid.UUID   `json:"clinical_drug_id"`
+	CountryCode       string      `json:"country_code"`
+	BrandName         string      `json:"brand_name"`
+	IsGeneric         bool        `json:"is_generic"`
+	ManufacturerName  pgtype.Text `json:"manufacturer_name"`
+	RegulatoryAgency  string      `json:"regulatory_agency"`
+	MarketingStatus   string      `json:"marketing_status"`
+	ApprovalNumber    pgtype.Text `json:"approval_number"`
+	ApprovalDate      *time.Time  `json:"approval_date"`
+	ImprintData       []byte      `json:"imprint_data"`
+	MonographSections []byte      `json:"monograph_sections"`
+	Provenance        []byte      `json:"provenance"`
+}
+
+func (q *Queries) GetProductsByClinicalDrugPaginated(ctx context.Context, arg GetProductsByClinicalDrugPaginatedParams) ([]GetProductsByClinicalDrugPaginatedRow, error) {
+	rows, err := q.db.Query(ctx, getProductsByClinicalDrugPaginated,
+		arg.ClinicalDrugID,
+		arg.DatasetVersionID,
+		arg.CountryCode,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetProductsByClinicalDrugPaginatedRow{}
+	for rows.Next() {
+		var i GetProductsByClinicalDrugPaginatedRow
 		if err := rows.Scan(
 			&i.ProductID,
 			&i.ClinicalDrugID,
@@ -378,8 +560,36 @@ func (q *Queries) InsertProductPackage(ctx context.Context, arg InsertProductPac
 	return err
 }
 
+const refreshClinicalDrugSearchDocuments = `-- name: RefreshClinicalDrugSearchDocuments :exec
+UPDATE clinical_drugs cd
+SET search_document = trim(concat_ws(' ',
+    cd.canonical_name,
+    cd.dosage_form,
+    cd.route,
+    (SELECT string_agg(DISTINCT s.inn_name || ' ' || s.display_name, ' ')
+     FROM clinical_drug_ingredients cdi
+     JOIN substances s ON s.substance_id = cdi.substance_id
+     WHERE cdi.clinical_drug_id = cd.clinical_drug_id),
+    (SELECT string_agg(DISTINCT p.brand_name, ' ')
+     FROM products p
+     WHERE p.clinical_drug_id = cd.clinical_drug_id),
+    (SELECT string_agg(DISTINCT pc.code, ' ')
+     FROM clinical_drug_ingredients cdi
+     JOIN substances s ON s.substance_id = cdi.substance_id
+     JOIN substance_classes sc ON sc.substance_id = COALESCE(s.parent_moiety_id, s.substance_id)
+     JOIN pharm_classes pc ON pc.class_id = sc.class_id AND pc.system = 'WHO_ATC'
+     WHERE cdi.clinical_drug_id = cd.clinical_drug_id)
+))
+WHERE cd.dataset_version_id = $1
+`
+
+func (q *Queries) RefreshClinicalDrugSearchDocuments(ctx context.Context, datasetVersionID string) error {
+	_, err := q.db.Exec(ctx, refreshClinicalDrugSearchDocuments, datasetVersionID)
+	return err
+}
+
 const searchClinicalDrugs = `-- name: SearchClinicalDrugs :many
-SELECT DISTINCT
+SELECT
     cd.clinical_drug_id,
     cd.rxcui,
     cd.canonical_name,
@@ -388,31 +598,36 @@ SELECT DISTINCT
     cd.is_combination,
     GREATEST(
         CASE WHEN $1::text = '' THEN 1.0::real
-             ELSE similarity(cd.canonical_name, $1::text)
+             ELSE word_similarity($1::text, cd.search_document)
         END,
         CASE WHEN $1::text = '' THEN 0.0::real
-             ELSE ts_rank(cd.search_vector, plainto_tsquery('english', $1::text))
+             ELSE ts_rank(cd.search_vector_all, plainto_tsquery('english', $1::text))
         END
     )::real AS relevance_score
 FROM clinical_drugs cd
-LEFT JOIN clinical_drug_ingredients cdi ON cdi.clinical_drug_id = cd.clinical_drug_id
-LEFT JOIN substances s ON s.substance_id = cdi.substance_id
-LEFT JOIN substance_classes sc ON sc.substance_id = COALESCE(s.parent_moiety_id, s.substance_id)
-LEFT JOIN pharm_classes pc ON pc.class_id = sc.class_id AND pc.system = 'WHO_ATC'
-LEFT JOIN products p ON p.clinical_drug_id = cd.clinical_drug_id
 WHERE cd.dataset_version_id = $2
   AND (
       $1::text = ''
-      OR cd.search_vector @@ plainto_tsquery('english', $1::text)
-      OR cd.canonical_name ILIKE '%' || $1::text || '%'
-      OR similarity(cd.canonical_name, $1::text) > 0.25
-      OR p.brand_name ILIKE '%' || $1::text || '%'
-      OR similarity(p.brand_name, $1::text) > 0.30
-      OR s.inn_name ILIKE '%' || $1::text || '%'
+      OR cd.search_vector_all @@ plainto_tsquery('english', $1::text)
+      OR cd.search_document ILIKE '%' || $1::text || '%'
+      OR $1::text <% cd.search_document
   )
   AND ($3::text IS NULL OR cd.route = UPPER($3::text))
-  AND ($4::char(2) IS NULL OR p.country_code = UPPER($4::char(2)))
-  AND ($5::text IS NULL OR pc.code LIKE UPPER($5::text) || '%')
+  AND ($4::char(2) IS NULL OR EXISTS (
+      SELECT 1 FROM products p
+      WHERE p.clinical_drug_id = cd.clinical_drug_id
+        AND p.dataset_version_id = cd.dataset_version_id
+        AND p.country_code = UPPER($4::char(2))
+  ))
+  AND ($5::text IS NULL OR EXISTS (
+      SELECT 1 FROM clinical_drug_ingredients cdi
+      JOIN substances s ON s.substance_id = cdi.substance_id
+      JOIN substance_classes sc ON sc.substance_id = COALESCE(s.parent_moiety_id, s.substance_id)
+      JOIN pharm_classes pc ON pc.class_id = sc.class_id
+      WHERE cdi.clinical_drug_id = cd.clinical_drug_id
+        AND pc.system = 'WHO_ATC'
+        AND pc.code LIKE UPPER($5::text) || '%'
+  ))
 ORDER BY relevance_score DESC, cd.canonical_name ASC
 LIMIT $7
 OFFSET $6

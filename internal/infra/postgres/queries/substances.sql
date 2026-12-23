@@ -14,9 +14,15 @@ SELECT
     substance_id, dataset_version_id, unii, cas_number, inchikey,
     inn_name, display_name, substance_type, parent_moiety_id,
     molecular_formula, molecular_weight, pk_profile, clinical_flags,
-    provenance, created_at
+    cds_coverage, provenance, created_at
 FROM substances
 WHERE substance_id = $1 AND dataset_version_id = $2;
+
+-- name: SetSubstancesCoverage :exec
+UPDATE substances
+SET cds_coverage = sqlc.arg('cds_coverage')
+WHERE dataset_version_id = sqlc.arg('dataset_version_id')
+  AND substance_id = ANY(sqlc.arg('substance_ids')::uuid[]);
 
 -- name: GetChildSaltsByMoietyID :many
 SELECT

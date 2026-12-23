@@ -70,6 +70,16 @@ func (q *Queries) CreateDatasetVersion(ctx context.Context, arg CreateDatasetVer
 	return i, err
 }
 
+const deleteDatasetVersion = `-- name: DeleteDatasetVersion :exec
+DELETE FROM dataset_versions
+WHERE version_id = $1 AND is_active = FALSE
+`
+
+func (q *Queries) DeleteDatasetVersion(ctx context.Context, versionID string) error {
+	_, err := q.db.Exec(ctx, deleteDatasetVersion, versionID)
+	return err
+}
+
 const getActiveDatasetVersion = `-- name: GetActiveDatasetVersion :one
 SELECT version_id, status, is_active, manifest, created_at, published_at
 FROM dataset_versions
@@ -89,6 +99,39 @@ func (q *Queries) GetActiveDatasetVersion(ctx context.Context) (DatasetVersion, 
 		&i.PublishedAt,
 	)
 	return i, err
+}
+
+const listDatasetVersions = `-- name: ListDatasetVersions :many
+SELECT version_id, status, is_active, manifest, created_at, published_at
+FROM dataset_versions
+ORDER BY created_at DESC, version_id DESC
+`
+
+func (q *Queries) ListDatasetVersions(ctx context.Context) ([]DatasetVersion, error) {
+	rows, err := q.db.Query(ctx, listDatasetVersions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DatasetVersion{}
+	for rows.Next() {
+		var i DatasetVersion
+		if err := rows.Scan(
+			&i.VersionID,
+			&i.Status,
+			&i.IsActive,
+			&i.Manifest,
+			&i.CreatedAt,
+			&i.PublishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listProvenanceSources = `-- name: ListProvenanceSources :many
