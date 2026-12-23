@@ -76,10 +76,12 @@ func run(logger *slog.Logger, args []string) error {
 	case "seed":
 		fs := flag.NewFlagSet("seed", flag.ContinueOnError)
 		seedPath := fs.String("seed-file", "data/seed/clinical_seed.yaml", "path to clinical seed YAML")
-		ddiPath := fs.String("ddi-file", "data/clinical_rules/ddi/high_priority.yaml", "path to DDI rules YAML")
-		dosingPath := fs.String("dosing-file", "data/clinical_rules/dosing/renal_and_high_alert.yaml", "path to dosing rules YAML")
-		allergyPath := fs.String("allergy-file", "data/clinical_rules/allergy/beta_lactam_r1.yaml", "path to allergy rules YAML")
-		pgxPath := fs.String("pgx-file", "data/clinical_rules/pgx/cpic_level_a.yaml", "path to CPIC PGx rules YAML")
+		rulesDir := fs.String("rules-dir", "data/clinical_rules", "root directory of YAML clinical rule packs (ddi/, dosing/, allergy/, pgx/)")
+		ddiPath := fs.String("ddi-file", "", "optional explicit DDI rule YAML file or directory override")
+		dosingPath := fs.String("dosing-file", "", "optional explicit dosing rule YAML file or directory override")
+		allergyPath := fs.String("allergy-file", "", "optional explicit allergy rule YAML file or directory override")
+		pgxPath := fs.String("pgx-file", "", "optional explicit CPIC PGx rule YAML file or directory override")
+		cpicTable := fs.String("cpic-table", "", "optional open CPIC CSV/TSV/ZIP table to merge via CPICTableRuleLoader")
 		canadaPath := fs.String("canada-file", "data/seed/health_canada_dpd.yaml", "path to Health Canada DPD seed YAML")
 		versionID := fs.String("version", "", "optional explicit dataset version ID")
 		verify := fs.Bool("verify", true, "run Clinical Verification Gate before publishing")
@@ -90,10 +92,12 @@ func run(logger *slog.Logger, args []string) error {
 
 		summary, err := etl.RunSeed(ctx, pool, etl.SeedOptions{
 			SeedPath:         *seedPath,
+			RulesDir:         *rulesDir,
 			DDIRulesPath:     *ddiPath,
 			DosingRulesPath:  *dosingPath,
 			AllergyRulesPath: *allergyPath,
 			PGxRulesPath:     *pgxPath,
+			CPICTablePath:    *cpicTable,
 			CanadaDPDPath:    *canadaPath,
 			VersionID:        *versionID,
 			Verify:           *verify,
@@ -129,10 +133,12 @@ func run(logger *slog.Logger, args []string) error {
 		rejectsPath := fs.String("rejects", "data/raw/etl_rejects.jsonl", "optional JSONL quarantine file for rejected records")
 		limit := fs.Int("limit", 0, "optional max records to stream per source (0 = all)")
 		seedPath := fs.String("seed-file", "data/seed/clinical_seed.yaml", "path to curated overlay seed YAML")
-		ddiPath := fs.String("ddi-file", "data/clinical_rules/ddi/high_priority.yaml", "path to DDI rules YAML")
-		dosingPath := fs.String("dosing-file", "data/clinical_rules/dosing/renal_and_high_alert.yaml", "path to dosing rules YAML")
-		allergyPath := fs.String("allergy-file", "data/clinical_rules/allergy/beta_lactam_r1.yaml", "path to allergy rules YAML")
-		pgxPath := fs.String("pgx-file", "data/clinical_rules/pgx/cpic_level_a.yaml", "path to CPIC PGx rules YAML")
+		rulesDir := fs.String("rules-dir", "data/clinical_rules", "root directory of YAML clinical rule packs (ddi/, dosing/, allergy/, pgx/)")
+		ddiPath := fs.String("ddi-file", "", "optional explicit DDI rule YAML override")
+		dosingPath := fs.String("dosing-file", "", "optional explicit dosing rule YAML override")
+		allergyPath := fs.String("allergy-file", "", "optional explicit allergy rule YAML override")
+		pgxPath := fs.String("pgx-file", "", "optional explicit CPIC PGx rule YAML override")
+		cpicTable := fs.String("cpic-table", "", "optional open CPIC CSV/TSV/ZIP table to merge via CPICTableRuleLoader")
 		canadaPath := fs.String("canada-file", "data/seed/health_canada_dpd.yaml", "path to Health Canada DPD seed YAML")
 		versionID := fs.String("version", "", "optional explicit dataset version ID")
 		verify := fs.Bool("verify", true, "run Clinical Verification Gate before publishing")
@@ -169,10 +175,12 @@ func run(logger *slog.Logger, args []string) error {
 			Limit:             *limit,
 			OverlaySeed: etl.SeedOptions{
 				SeedPath:         *seedPath,
+				RulesDir:         *rulesDir,
 				DDIRulesPath:     *ddiPath,
 				DosingRulesPath:  *dosingPath,
 				AllergyRulesPath: *allergyPath,
 				PGxRulesPath:     *pgxPath,
+				CPICTablePath:    *cpicTable,
 				CanadaDPDPath:    *canadaPath,
 			},
 			VersionID: *versionID,

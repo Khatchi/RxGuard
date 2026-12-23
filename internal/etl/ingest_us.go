@@ -669,6 +669,13 @@ func RunIngestUS(ctx context.Context, pool *pgxpool.Pool, opts IngestUSOptions) 
 		return nil, err
 	}
 
+	// 4b. Stage all clinical rule packs AFTER bulk substances exist so rules bind to bulk drugs
+	// (e.g., Atorvastatin, Codeine, Allopurinol) and automatically upgrade their cds_coverage.
+	ruleCounts, err := stageClinicalRulesIntoTx(ctx, q, state, seedOpts)
+	if err != nil {
+		return nil, fmt.Errorf("stage clinical rules: %w", err)
+	}
+
 	// 5. Refresh denormalized search documents & PostgreSQL planner statistics.
 	if err := q.RefreshClinicalDrugSearchDocuments(ctx, versionID); err != nil {
 		return nil, fmt.Errorf("refresh search documents: %w", err)
@@ -678,7 +685,7 @@ func RunIngestUS(ctx context.Context, pool *pgxpool.Pool, opts IngestUSOptions) 
 	}
 
 	summary.BulkSubstancesAdded = len(bulkSubstances)
-	summary.CatalogOnlySubstances = len(bulkSubstances)
+	summary.CatalogOnlySubstances = len(bulkSubstances) - ruleCounts.bulkCoveredSubs
 	summary.BulkClinicalDrugs = len(bulkDrugs)
 	summary.BulkProductsAdded = len(bulkProducts)
 	summary.BulkPackagesAdded = len(bulkPackages)
@@ -691,16 +698,18 @@ func RunIngestUS(ctx context.Context, pool *pgxpool.Pool, opts IngestUSOptions) 
 		"reject_reasons":          summary.RejectReasons,
 		"curated_substances":      summary.CuratedSubstances,
 		"bulk_substances_added":   summary.BulkSubstancesAdded,
+		"bulk_substances_covered": ruleCounts.bulkCoveredSubs,
 		"catalog_only_substances": summary.CatalogOnlySubstances,
 		"bulk_clinical_drugs":     summary.BulkClinicalDrugs,
 		"bulk_products_added":     summary.BulkProductsAdded,
 		"bulk_packages_added":     summary.BulkPackagesAdded,
 		"bulk_external_codes":     summary.BulkExternalCodes,
 		"region_reconciliation":   summary.RegionStats,
-		"ddi_rules":               state.summary.DDIRulesCount,
-		"dosing_rules":            state.summary.DosingRulesCount,
-		"allergy_rules":           state.summary.AllergyRuleCount,
-		"pgx_rules":               state.summary.PGxRulesCount,
+		"ddi_rules":               ruleCounts.ddiCount,
+		"dosing_rules":            ruleCounts.dosingCount,
+		"allergy_rules":           ruleCounts.allergyCount,
+		"pgx_rules":               ruleCounts.pgxCount,
+		"rules_skipped_unmatched": ruleCounts.skippedUnmatched,
 		"loaded_at_utc":           time.Now().UTC().Format(time.RFC3339),
 	})
 	if err != nil {

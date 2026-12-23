@@ -152,6 +152,7 @@ type SeedPGxRule struct {
 	Gene           string           `yaml:"gene"`
 	Phenotype      string           `yaml:"phenotype"`
 	SubstanceUNII  string           `yaml:"substance_unii"`
+	SubstanceName  string           `yaml:"substance_name"`
 	CPICLevel      string           `yaml:"cpic_level"`
 	Implications   string           `yaml:"implications"`
 	Recommendation string           `yaml:"recommendation"`
@@ -178,10 +179,13 @@ type SeedCanadaProduct struct {
 
 type SeedOptions struct {
 	SeedPath         string
+	RulesDir         string
 	DDIRulesPath     string
 	DosingRulesPath  string
 	AllergyRulesPath string
 	PGxRulesPath     string
+	CPICTablePath    string
+	ExtraRuleLoaders []RulePackLoader
 	CanadaDPDPath    string
 	VersionID        string
 	Verify           bool
@@ -189,16 +193,17 @@ type SeedOptions struct {
 }
 
 type SeedSummary struct {
-	VersionID        string
-	SubstancesCount  int
-	DrugsCount       int
-	ProductsCount    int
-	DDIRulesCount    int
-	DosingRulesCount int
-	AllergyRuleCount int
-	PGxRulesCount    int
-	VerifiedChecks   int
-	Published        bool
+	VersionID             string
+	SubstancesCount       int
+	DrugsCount            int
+	ProductsCount         int
+	DDIRulesCount         int
+	DosingRulesCount      int
+	AllergyRuleCount      int
+	PGxRulesCount         int
+	RulesSkippedUnmatched int
+	VerifiedChecks        int
+	Published             bool
 }
 
 type curatedSeedState struct {
@@ -206,6 +211,7 @@ type curatedSeedState struct {
 	classKeyToID       map[string]uuid.UUID
 	uniiToID           map[string]uuid.UUID
 	innToID            map[string]uuid.UUID
+	curatedSubIDs      map[uuid.UUID]struct{}
 	rxcuiToID          map[string]uuid.UUID
 	crossBorderKeyToID map[string]uuid.UUID
 	seenExtCodes       map[string]struct{}
@@ -229,6 +235,36 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 	state, err := seedCuratedIntoTx(ctx, q, opts)
 	if err != nil {
 		return nil, err
+	}
+
+	// Stage all configured clinical rule packs (YAML packs + optional open CPIC + commercial loaders).
+	ruleCounts, err := stageClinicalRulesIntoTx(ctx, q, state, opts)
+	if err != nil {
+		return nil, err
+	}
+	state.summary.DDIRulesCount = ruleCounts.ddiCount
+	state.summary.DosingRulesCount = ruleCounts.dosingCount
+	state.summary.AllergyRuleCount = ruleCounts.allergyCount
+	state.summary.PGxRulesCount = ruleCounts.pgxCount
+	state.summary.RulesSkippedUnmatched = ruleCounts.skippedUnmatched
+
+	manifestBytes, err := json.Marshal(map[string]any{
+		"seed_tag":                "seed-v1",
+		"substances":              state.summary.SubstancesCount,
+		"clinical_drugs":          state.summary.DrugsCount,
+		"products":                state.summary.ProductsCount,
+		"ddi_rules":               state.summary.DDIRulesCount,
+		"dosing_rules":            state.summary.DosingRulesCount,
+		"allergy_rules":           state.summary.AllergyRuleCount,
+		"pgx_rules":               state.summary.PGxRulesCount,
+		"rules_skipped_unmatched": state.summary.RulesSkippedUnmatched,
+		"loaded_at_utc":           time.Now().UTC().Format(time.RFC3339),
+	})
+	if err == nil {
+		_ = q.UpdateDatasetVersionManifest(ctx, sqlcgen.UpdateDatasetVersionManifestParams{
+			VersionID: state.versionID,
+			Manifest:  manifestBytes,
+		})
 	}
 
 	if err := q.RefreshClinicalDrugSearchDocuments(ctx, state.versionID); err != nil {
@@ -261,8 +297,8 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 	return &state.summary, nil
 }
 
-// seedCuratedIntoTx loads curated substances, drugs, US/CA products, and all 4 YAML clinical rule packs
-// into an active staging transaction and returns dedup maps for bulk overlays.
+// seedCuratedIntoTx loads curated substances, clinical drugs, and US/CA products into an active
+// staging transaction and returns dedup maps for bulk overlays and clinical rule staging.
 func seedCuratedIntoTx(ctx context.Context, q *sqlcgen.Queries, opts SeedOptions) (*curatedSeedState, error) {
 	rawSeed, err := os.ReadFile(opts.SeedPath)
 	if err != nil {
@@ -271,48 +307,6 @@ func seedCuratedIntoTx(ctx context.Context, q *sqlcgen.Queries, opts SeedOptions
 	var seed SeedFile
 	if err := yaml.Unmarshal(rawSeed, &seed); err != nil {
 		return nil, fmt.Errorf("parse seed yaml: %w", err)
-	}
-
-	rawRules, err := os.ReadFile(opts.DDIRulesPath)
-	if err != nil {
-		return nil, fmt.Errorf("read ddi rules %s: %w", opts.DDIRulesPath, err)
-	}
-	var ddiRules DDIRuleFile
-	if err := yaml.Unmarshal(rawRules, &ddiRules); err != nil {
-		return nil, fmt.Errorf("parse ddi rules yaml: %w", err)
-	}
-
-	var dosingRules DosingRuleFile
-	if opts.DosingRulesPath != "" {
-		rawDosing, err := os.ReadFile(opts.DosingRulesPath)
-		if err != nil {
-			return nil, fmt.Errorf("read dosing rules %s: %w", opts.DosingRulesPath, err)
-		}
-		if err := yaml.Unmarshal(rawDosing, &dosingRules); err != nil {
-			return nil, fmt.Errorf("parse dosing rules yaml: %w", err)
-		}
-	}
-
-	var allergyRules AllergyRuleFile
-	if opts.AllergyRulesPath != "" {
-		rawAllergy, err := os.ReadFile(opts.AllergyRulesPath)
-		if err != nil {
-			return nil, fmt.Errorf("read allergy rules %s: %w", opts.AllergyRulesPath, err)
-		}
-		if err := yaml.Unmarshal(rawAllergy, &allergyRules); err != nil {
-			return nil, fmt.Errorf("parse allergy rules yaml: %w", err)
-		}
-	}
-
-	var pgxRules PGxRuleFile
-	if opts.PGxRulesPath != "" {
-		rawPGx, err := os.ReadFile(opts.PGxRulesPath)
-		if err != nil {
-			return nil, fmt.Errorf("read pgx rules %s: %w", opts.PGxRulesPath, err)
-		}
-		if err := yaml.Unmarshal(rawPGx, &pgxRules); err != nil {
-			return nil, fmt.Errorf("parse pgx rules yaml: %w", err)
-		}
 	}
 
 	var canadaDPD CanadaDPDFile
@@ -353,10 +347,6 @@ func seedCuratedIntoTx(ctx context.Context, q *sqlcgen.Queries, opts SeedOptions
 		"substances":      len(seed.Substances),
 		"clinical_drugs":  len(seed.ClinicalDrugs),
 		"canada_products": len(canadaDPD.Products),
-		"ddi_rules":       len(ddiRules.Rules),
-		"dosing_rules":    len(dosingRules.Rules),
-		"allergy_rules":   len(allergyRules.Rules),
-		"pgx_rules":       len(pgxRules.Rules),
 		"loaded_at_utc":   time.Now().UTC().Format(time.RFC3339),
 	})
 	if err != nil {
@@ -663,111 +653,12 @@ func seedCuratedIntoTx(ctx context.Context, q *sqlcgen.Queries, opts SeedOptions
 		}
 	}
 
-	// 5. Insert curated YAML DDI rules
-	for _, r := range ddiRules.Rules {
-		matchJSON, err := json.Marshal(r.MatchSpec)
-		if err != nil {
-			return nil, fmt.Errorf("marshal match_spec for %s: %w", r.RuleID, err)
-		}
-		citJSON, err := json.Marshal(r.Citations)
-		if err != nil {
-			return nil, fmt.Errorf("marshal citations for %s: %w", r.RuleID, err)
-		}
-		if err := q.InsertInteractionRule(ctx, sqlcgen.InsertInteractionRuleParams{
-			RuleID:            r.RuleID,
-			DatasetVersionID:  versionID,
-			RuleKind:          r.RuleKind,
-			Severity:          r.Severity,
-			EvidenceLevel:     r.EvidenceLevel,
-			MechanismCategory: r.MechanismCategory,
-			Directionality:    r.Directionality,
-			MatchSpec:         matchJSON,
-			ClinicalEffects:   strings.TrimSpace(r.ClinicalEffects),
-			Management:        strings.TrimSpace(r.Management),
-			Citations:         citJSON,
-		}); err != nil {
-			return nil, fmt.Errorf("insert interaction rule %s: %w", r.RuleID, err)
-		}
-	}
-
-	// 5b. Insert curated dosing rules
-	for _, r := range dosingRules.Rules {
-		sid, ok := uniiToID[r.SubstanceUNII]
-		if !ok {
-			return nil, fmt.Errorf("dosing rule %s references unknown substance UNII %s", r.RuleID, r.SubstanceUNII)
-		}
-		specJSON, err := json.Marshal(r.RuleSpec)
-		if err != nil {
-			return nil, fmt.Errorf("marshal dosing rule_spec %s: %w", r.RuleID, err)
-		}
-		citJSON, err := json.Marshal(r.Citations)
-		if err != nil {
-			return nil, fmt.Errorf("marshal dosing citations %s: %w", r.RuleID, err)
-		}
-		if err := q.InsertDosingRule(ctx, sqlcgen.InsertDosingRuleParams{
-			RuleID:           r.RuleID,
-			DatasetVersionID: versionID,
-			SubstanceID:      sid,
-			Population:       r.Population,
-			IndicationCode:   toPgText(r.IndicationCode),
-			IndicationLabel:  r.IndicationLabel,
-			Route:            strings.ToUpper(r.Route),
-			RuleSpec:         specJSON,
-			Citations:        citJSON,
-		}); err != nil {
-			return nil, fmt.Errorf("insert dosing rule %s: %w", r.RuleID, err)
-		}
-	}
-
-	// 5c. Insert curated allergy cross-reactivity rules
-	for _, r := range allergyRules.Rules {
-		citJSON, err := json.Marshal(r.Citations)
-		if err != nil {
-			return nil, fmt.Errorf("marshal allergy citations %s: %w", r.RuleID, err)
-		}
-		if err := q.InsertAllergyRule(ctx, sqlcgen.InsertAllergyRuleParams{
-			RuleID:            r.RuleID,
-			DatasetVersionID:  versionID,
-			AllergenGroupCode: r.AllergenGroupCode,
-			TargetGroupCode:   r.TargetGroupCode,
-			Mechanism:         r.Mechanism,
-			RiskLevel:         r.RiskLevel,
-			Guidance:          strings.TrimSpace(r.Guidance),
-			Citations:         citJSON,
-		}); err != nil {
-			return nil, fmt.Errorf("insert allergy rule %s: %w", r.RuleID, err)
-		}
-	}
-
-	// 5d. Insert curated CPIC pharmacogenomics rules
-	for _, r := range pgxRules.Rules {
-		sid, ok := uniiToID[r.SubstanceUNII]
-		if !ok {
-			return nil, fmt.Errorf("pgx rule %s references unknown substance UNII %s", r.RuleID, r.SubstanceUNII)
-		}
-		citJSON, err := json.Marshal(r.Citations)
-		if err != nil {
-			return nil, fmt.Errorf("marshal pgx citations %s: %w", r.RuleID, err)
-		}
-		if err := q.InsertPGxRule(ctx, sqlcgen.InsertPGxRuleParams{
-			RuleID:           r.RuleID,
-			DatasetVersionID: versionID,
-			Gene:             strings.ToUpper(r.Gene),
-			Phenotype:        r.Phenotype,
-			SubstanceID:      sid,
-			CpicLevel:        strings.ToUpper(r.CPICLevel),
-			Recommendation:   strings.TrimSpace(r.Recommendation),
-			Implications:     strings.TrimSpace(r.Implications),
-			Citations:        citJSON,
-		}); err != nil {
-			return nil, fmt.Errorf("insert pgx rule %s: %w", r.RuleID, err)
-		}
-	}
-
-	// 5e. Mark pharmacist-curated seed substances as fully CDS-screened
+	// 5. Mark pharmacist-curated seed substances as fully CDS-screened
 	curatedSubIDs := make([]uuid.UUID, 0, len(uniiToID))
+	curatedSubSet := make(map[uuid.UUID]struct{}, len(uniiToID))
 	for _, sid := range uniiToID {
 		curatedSubIDs = append(curatedSubIDs, sid)
+		curatedSubSet[sid] = struct{}{}
 	}
 	if len(curatedSubIDs) > 0 {
 		if err := q.SetSubstancesCoverage(ctx, sqlcgen.SetSubstancesCoverageParams{
@@ -784,20 +675,198 @@ func seedCuratedIntoTx(ctx context.Context, q *sqlcgen.Queries, opts SeedOptions
 		classKeyToID:       classKeyToID,
 		uniiToID:           uniiToID,
 		innToID:            innToID,
+		curatedSubIDs:      curatedSubSet,
 		rxcuiToID:          rxcuiToID,
 		crossBorderKeyToID: crossBorderKeyToID,
 		seenExtCodes:       seenExtCodes,
 		summary: SeedSummary{
-			VersionID:        versionID,
-			SubstancesCount:  len(seed.Substances),
-			DrugsCount:       len(seed.ClinicalDrugs),
-			ProductsCount:    productsCount,
-			DDIRulesCount:    len(ddiRules.Rules),
-			DosingRulesCount: len(dosingRules.Rules),
-			AllergyRuleCount: len(allergyRules.Rules),
-			PGxRulesCount:    len(pgxRules.Rules),
+			VersionID:       versionID,
+			SubstancesCount: len(seed.Substances),
+			DrugsCount:      len(seed.ClinicalDrugs),
+			ProductsCount:   productsCount,
 		},
 	}, nil
+}
+
+type stagedRuleCounts struct {
+	ddiCount         int
+	dosingCount      int
+	allergyCount     int
+	pgxCount         int
+	skippedUnmatched int
+	bulkCoveredSubs  int
+}
+
+// stageClinicalRulesIntoTx loads all configured RulePackLoaders (YAML packs, optional CPIC CSV/TSV,
+// and pluggable external/commercial loaders), inserts matching rules into the staging transaction,
+// and upgrades newly covered bulk substances from catalog_only to partial coverage.
+func stageClinicalRulesIntoTx(ctx context.Context, q *sqlcgen.Queries, state *curatedSeedState, opts SeedOptions) (stagedRuleCounts, error) {
+	var counts stagedRuleCounts
+
+	loaders := []RulePackLoader{
+		YAMLRulePackLoader{
+			RulesDir:         opts.RulesDir,
+			DDIRulesPath:     opts.DDIRulesPath,
+			DosingRulesPath:  opts.DosingRulesPath,
+			AllergyRulesPath: opts.AllergyRulesPath,
+			PGxRulesPath:     opts.PGxRulesPath,
+		},
+	}
+	if strings.TrimSpace(opts.CPICTablePath) != "" {
+		loaders = append(loaders, CPICTableRuleLoader{Path: opts.CPICTablePath})
+	}
+	loaders = append(loaders, opts.ExtraRuleLoaders...)
+
+	bundle, err := (CompositeRuleLoader{Loaders: loaders}).Load(ctx)
+	if err != nil {
+		return counts, fmt.Errorf("load clinical rule packs: %w", err)
+	}
+
+	// Track bulk substances newly covered by dosing/PGx rules so they upgrade from catalog_only -> partial.
+	newlyCoveredBulkSet := map[uuid.UUID]struct{}{}
+	resolveRuleSubstance := func(unii, name string) (uuid.UUID, bool) {
+		if u := strings.ToUpper(strings.TrimSpace(unii)); u != "" {
+			if sid, ok := state.uniiToID[u]; ok {
+				return sid, true
+			}
+		}
+		if n := normalizeIngredientKey(name); n != "" {
+			if sid, ok := state.innToID[n]; ok {
+				return sid, true
+			}
+		}
+		return uuid.Nil, false
+	}
+
+	// 1. Insert DDI rules (matched dynamically by UNII/ATC/route, independent of substance FKs).
+	for _, r := range bundle.DDIRules {
+		matchJSON, err := json.Marshal(r.MatchSpec)
+		if err != nil {
+			return counts, fmt.Errorf("marshal match_spec for %s: %w", r.RuleID, err)
+		}
+		citJSON, err := json.Marshal(r.Citations)
+		if err != nil {
+			return counts, fmt.Errorf("marshal citations for %s: %w", r.RuleID, err)
+		}
+		if err := q.InsertInteractionRule(ctx, sqlcgen.InsertInteractionRuleParams{
+			RuleID:            r.RuleID,
+			DatasetVersionID:  state.versionID,
+			RuleKind:          r.RuleKind,
+			Severity:          r.Severity,
+			EvidenceLevel:     r.EvidenceLevel,
+			MechanismCategory: r.MechanismCategory,
+			Directionality:    r.Directionality,
+			MatchSpec:         matchJSON,
+			ClinicalEffects:   strings.TrimSpace(r.ClinicalEffects),
+			Management:        strings.TrimSpace(r.Management),
+			Citations:         citJSON,
+		}); err != nil {
+			return counts, fmt.Errorf("insert interaction rule %s: %w", r.RuleID, err)
+		}
+		counts.ddiCount++
+	}
+
+	// 2. Insert dosing rules (bind to any matching curated or bulk substance in the staged snapshot).
+	for _, r := range bundle.DosingRules {
+		sid, ok := resolveRuleSubstance(r.SubstanceUNII, "")
+		if !ok {
+			counts.skippedUnmatched++
+			continue
+		}
+		specJSON, err := json.Marshal(r.RuleSpec)
+		if err != nil {
+			return counts, fmt.Errorf("marshal dosing rule_spec %s: %w", r.RuleID, err)
+		}
+		citJSON, err := json.Marshal(r.Citations)
+		if err != nil {
+			return counts, fmt.Errorf("marshal dosing citations %s: %w", r.RuleID, err)
+		}
+		if err := q.InsertDosingRule(ctx, sqlcgen.InsertDosingRuleParams{
+			RuleID:           r.RuleID,
+			DatasetVersionID: state.versionID,
+			SubstanceID:      sid,
+			Population:       r.Population,
+			IndicationCode:   toPgText(r.IndicationCode),
+			IndicationLabel:  r.IndicationLabel,
+			Route:            strings.ToUpper(r.Route),
+			RuleSpec:         specJSON,
+			Citations:        citJSON,
+		}); err != nil {
+			return counts, fmt.Errorf("insert dosing rule %s: %w", r.RuleID, err)
+		}
+		counts.dosingCount++
+		if _, isCurated := state.curatedSubIDs[sid]; !isCurated {
+			newlyCoveredBulkSet[sid] = struct{}{}
+		}
+	}
+
+	// 3. Insert allergy cross-reactivity rules.
+	for _, r := range bundle.AllergyRules {
+		citJSON, err := json.Marshal(r.Citations)
+		if err != nil {
+			return counts, fmt.Errorf("marshal allergy citations %s: %w", r.RuleID, err)
+		}
+		if err := q.InsertAllergyRule(ctx, sqlcgen.InsertAllergyRuleParams{
+			RuleID:            r.RuleID,
+			DatasetVersionID:  state.versionID,
+			AllergenGroupCode: r.AllergenGroupCode,
+			TargetGroupCode:   r.TargetGroupCode,
+			Mechanism:         r.Mechanism,
+			RiskLevel:         r.RiskLevel,
+			Guidance:          strings.TrimSpace(r.Guidance),
+			Citations:         citJSON,
+		}); err != nil {
+			return counts, fmt.Errorf("insert allergy rule %s: %w", r.RuleID, err)
+		}
+		counts.allergyCount++
+	}
+
+	// 4. Insert CPIC / pharmacogenomics rules.
+	for _, r := range bundle.PGxRules {
+		sid, ok := resolveRuleSubstance(r.SubstanceUNII, r.SubstanceName)
+		if !ok {
+			counts.skippedUnmatched++
+			continue
+		}
+		citJSON, err := json.Marshal(r.Citations)
+		if err != nil {
+			return counts, fmt.Errorf("marshal pgx citations %s: %w", r.RuleID, err)
+		}
+		if err := q.InsertPGxRule(ctx, sqlcgen.InsertPGxRuleParams{
+			RuleID:           r.RuleID,
+			DatasetVersionID: state.versionID,
+			Gene:             strings.ToUpper(r.Gene),
+			Phenotype:        r.Phenotype,
+			SubstanceID:      sid,
+			CpicLevel:        strings.ToUpper(r.CPICLevel),
+			Recommendation:   strings.TrimSpace(r.Recommendation),
+			Implications:     strings.TrimSpace(r.Implications),
+			Citations:        citJSON,
+		}); err != nil {
+			return counts, fmt.Errorf("insert pgx rule %s: %w", r.RuleID, err)
+		}
+		counts.pgxCount++
+		if _, isCurated := state.curatedSubIDs[sid]; !isCurated {
+			newlyCoveredBulkSet[sid] = struct{}{}
+		}
+	}
+
+	if len(newlyCoveredBulkSet) > 0 {
+		ids := make([]uuid.UUID, 0, len(newlyCoveredBulkSet))
+		for sid := range newlyCoveredBulkSet {
+			ids = append(ids, sid)
+		}
+		if err := q.SetSubstancesCoverage(ctx, sqlcgen.SetSubstancesCoverageParams{
+			CdsCoverage:      "partial",
+			DatasetVersionID: state.versionID,
+			SubstanceIds:     ids,
+		}); err != nil {
+			return counts, fmt.Errorf("upgrade bulk substance cds_coverage: %w", err)
+		}
+		counts.bulkCoveredSubs = len(ids)
+	}
+
+	return counts, nil
 }
 
 func deterministicUUID(version, kind, key string) uuid.UUID {
