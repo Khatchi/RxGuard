@@ -442,11 +442,54 @@ func TestRxGuardEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ingestRes, err := etl.RunIngestUS(ctx, pool, etl.IngestUSOptions{
+	// Milestone 3 multi-region fixtures (Canada DPD bulk, UK NHS dm+d XML, EU EMA CSV) for Atorvastatin 10mg Oral Tablet.
+	caDir := filepath.Join(tmpDir, "canada_dpd")
+	ukDir := filepath.Join(tmpDir, "nhs_dmd")
+	emaFile := filepath.Join(tmpDir, "ema.csv")
+	if err := os.MkdirAll(caDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(ukDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(caDir, "drug.txt"), []byte("1001,Schedule F,Human,02230711,LIPITOR CA,10MG,N,123,1,2024-01-01,001\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(caDir, "ingred.txt"), []byte("1001,500,ATORVASTATIN CALCIUM,N,10,MG,,1,,TAB,\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(caDir, "form.txt"), []byte("1001,10,TABLET\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(caDir, "route.txt"), []byte("1001,20,ORAL\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ukDir, "f_ingredient2_001.xml"), []byte(`<INGREDIENT_SUBSTANCES><ING><ISID>373444002</ISID><NM>Atorvastatin calcium</NM></ING></INGREDIENT_SUBSTANCES>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ukDir, "f_vmp2_001.xml"), []byte(`<VIRTUAL_MED_PRODUCTS><VMPS><VMP><VPID>322213003</VPID><NM>Atorvastatin 10mg tablets</NM></VMP></VMPS><VIRTUAL_PRODUCT_INGREDIENT><VPI><VPID>322213003</VPID><ISID>373444002</ISID><STRNT_NMRTR_VAL>10</STRNT_NMRTR_VAL><STRNT_NMRTR_UOMCD>258684004</STRNT_NMRTR_UOMCD></VPI></VIRTUAL_PRODUCT_INGREDIENT><DRUG_FORM><DFORM><VPID>322213003</VPID><DESC>Tablet</DESC></DFORM></DRUG_FORM><DRUG_ROUTE><DROUTE><VPID>322213003</VPID><DESC>Oral</DESC></DROUTE></DRUG_ROUTE></VIRTUAL_MED_PRODUCTS>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ukDir, "f_amp2_001.xml"), []byte(`<ACTUAL_MEDICINAL_PRODUCTS><AMPS><AMP><APID>3299911000001105</APID><VPID>322213003</VPID><NM>Lipitor 10mg UK</NM><SUPP>Pfizer UK</SUPP></AMP></AMPS></ACTUAL_MEDICINAL_PRODUCTS>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ukDir, "f_ampp2_001.xml"), []byte(`<ACTUAL_MEDICINAL_PROD_PACKS><AMPPS><AMPP><APPID>3299921000001100</APPID><APID>3299911000001105</APID><NM>Lipitor 10mg UK 28 tablet</NM></AMPP></AMPPS></ACTUAL_MEDICINAL_PROD_PACKS>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	emaCSV := "Category,Medicine name,Active substance,Product number,Authorisation status,ATC code,Marketing authorisation holder,Pharmaceutical form,Route of administration,Strength\n" +
+		"Human,Sortis EU,atorvastatin calcium,EMEA/H/C/000123,Authorised,C10AA05,Viatris Healthcare,Film-coated tablet,Oral use,10 mg/1\n"
+	if err := os.WriteFile(emaFile, []byte(emaCSV), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ingestRes, err := etl.RunIngestGlobal(ctx, pool, etl.IngestUSOptions{
 		OpenFDANDCPath:    ndcFixture,
 		FDAUNIIPath:       uniiFixture,
 		OpenFDALabelsPath: labelsFixture,
 		RxNormDir:         rxnormDir,
+		CanadaDPDBulkPath: caDir,
+		NHSDMDPath:        ukDir,
+		EMAMedicinesPath:  emaFile,
 		RejectsPath:       rejectsFile,
 		OverlaySeed: etl.SeedOptions{
 			SeedPath:         filepath.Join(root, "data/seed/clinical_seed.yaml"),
@@ -460,17 +503,20 @@ func TestRxGuardEndToEnd(t *testing.T) {
 		Publish: true,
 	})
 	if err != nil {
-		t.Fatalf("RunIngestUS failed: %v", err)
+		t.Fatalf("RunIngestGlobal failed: %v", err)
 	}
-	if ingestRes.RecordsScanned != 3 || ingestRes.RecordsRejected != 1 || ingestRes.BulkClinicalDrugs != 1 || ingestRes.BulkProductsAdded != 2 || ingestRes.VerifiedChecks != 7 {
-		t.Fatalf("unexpected RunIngestUS summary: %+v", ingestRes)
+	if ingestRes.RecordsScanned != 3 || ingestRes.RecordsRejected != 1 || ingestRes.BulkClinicalDrugs != 1 || ingestRes.BulkProductsAdded != 5 || ingestRes.VerifiedChecks != 7 {
+		t.Fatalf("unexpected RunIngestGlobal summary (want 1 reconciled drug across 5 US/CA/GB/EU products): %+v", ingestRes)
+	}
+	if ingestRes.RegionStats["canada_dpd"].MatchedToCanonical != 1 || ingestRes.RegionStats["nhs_dmd"].MatchedToCanonical != 1 || ingestRes.RegionStats["ema_medicines"].MatchedToCanonical != 1 {
+		t.Fatalf("expected CA, GB, and EU to reconcile onto canonical Atorvastatin drug: %+v", ingestRes.RegionStats)
 	}
 	rejBytes, err := os.ReadFile(rejectsFile)
 	if err != nil || !strings.Contains(string(rejBytes), `"unfinished_product"`) {
 		t.Fatalf("expected unfinished_product quarantine entry, got %q err=%v", string(rejBytes), err)
 	}
 
-	// Verify Lipitor / Atorvastatin is searchable, has 2 deduplicated products + monograph, and flags catalog_only in CDS.
+	// Verify Lipitor / Atorvastatin reconciles US + CA + GB + EU under one drug, supports country=GB filter, and resolves UK SNOMED_CT.
 	rBulk, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/drugs/rxcui/617312?include=ingredients,products,monograph", nil)
 	rBulk.Header.Set("X-API-Key", devKey.Plaintext)
 	resBulk, err := http.DefaultClient.Do(rBulk)
@@ -480,8 +526,23 @@ func TestRxGuardEndToEnd(t *testing.T) {
 	var atorvaDetail app.DrugDetail
 	_ = json.NewDecoder(resBulk.Body).Decode(&atorvaDetail)
 	resBulk.Body.Close()
-	if resBulk.StatusCode != http.StatusOK || atorvaDetail.CanonicalName != "atorvastatin 10 MG Oral Tablet" || len(atorvaDetail.Products) != 2 {
-		t.Fatalf("unexpected bulk atorvastatin detail: status=%d detail=%+v", resBulk.StatusCode, atorvaDetail)
+	if resBulk.StatusCode != http.StatusOK || atorvaDetail.CanonicalName != "atorvastatin 10 MG Oral Tablet" || len(atorvaDetail.Products) != 5 {
+		t.Fatalf("unexpected global atorvastatin detail (want 5 products across US/CA/GB/EU): status=%d detail=%+v", resBulk.StatusCode, atorvaDetail)
+	}
+
+	rResolveMulti, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/codes/resolve",
+		bytes.NewBufferString(`{"codes":[{"system":"NDC","code":"0071-0155-23"},{"system":"DIN","code":"02230711"},{"system":"SNOMED_CT","code":"3299921000001100"}]}`))
+	rResolveMulti.Header.Set("Content-Type", "application/json")
+	rResolveMulti.Header.Set("X-API-Key", devKey.Plaintext)
+	resResolveMulti, err := http.DefaultClient.Do(rResolveMulti)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resolvedMulti app.ResolveResult
+	_ = json.NewDecoder(resResolveMulti.Body).Decode(&resolvedMulti)
+	resResolveMulti.Body.Close()
+	if resResolveMulti.StatusCode != http.StatusOK || len(resolvedMulti.Resolved) != 3 || len(resolvedMulti.Unmapped) != 0 {
+		t.Fatalf("expected US NDC + CA DIN + UK SNOMED_CT to resolve cleanly, got status=%d resp=%+v", resResolveMulti.StatusCode, resolvedMulti)
 	}
 	hasMonograph := false
 	for _, p := range atorvaDetail.Products {

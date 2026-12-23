@@ -25,6 +25,9 @@ type IngestUSOptions struct {
 	FDAUNIIPath       string
 	OpenFDALabelsPath string
 	RxNormDir         string
+	CanadaDPDBulkPath string
+	NHSDMDPath        string
+	EMAMedicinesPath  string
 	RejectsPath       string
 	Limit             int
 	OverlaySeed       SeedOptions
@@ -44,6 +47,7 @@ type IngestUSSummary struct {
 	BulkProductsAdded     int
 	BulkPackagesAdded     int
 	BulkExternalCodes     int
+	RegionStats           map[string]RegionReconcileStats
 	VerifiedChecks        int
 	Published             bool
 	CatalogOnlySubstances int
@@ -56,12 +60,21 @@ type rejectRecord struct {
 	Detail     string `json:"detail,omitempty"`
 }
 
-// RunIngestUS executes the streaming US bulk ingestion pipeline (openFDA NDC + optional FDA UNII,
-// openFDA Labels, and non-restricted RxNorm RRF), overlaid with the pharmacist-curated seed & clinical
-// rules, loaded via PostgreSQL COPY, verified by the Clinical Verification Gate, and promoted atomically.
+// RunIngestGlobal is a readable alias for RunIngestUS when ingesting multi-region catalogs (US, CA, GB, EU).
+func RunIngestGlobal(ctx context.Context, pool *pgxpool.Pool, opts IngestUSOptions) (*IngestUSSummary, error) {
+	return RunIngestUS(ctx, pool, opts)
+}
+
+// RunIngestUS executes the streaming US & multi-region bulk ingestion pipeline (openFDA NDC + optional FDA UNII,
+// openFDA Labels, non-restricted RxNorm RRF, Health Canada DPD bulk, UK NHS dm+d, and EU EMA), overlaid with
+// the pharmacist-curated seed & clinical rules, loaded via PostgreSQL COPY, verified, and promoted atomically.
 func RunIngestUS(ctx context.Context, pool *pgxpool.Pool, opts IngestUSOptions) (*IngestUSSummary, error) {
-	if strings.TrimSpace(opts.OpenFDANDCPath) == "" {
-		return nil, errors.New("openfda ndc path is required")
+	hasAnySource := strings.TrimSpace(opts.OpenFDANDCPath) != "" ||
+		strings.TrimSpace(opts.CanadaDPDBulkPath) != "" ||
+		strings.TrimSpace(opts.NHSDMDPath) != "" ||
+		strings.TrimSpace(opts.EMAMedicinesPath) != ""
+	if !hasAnySource {
+		return nil, errors.New("at least one bulk source path (--openfda-ndc, --canada-dpd-bulk, --nhs-dmd, or --ema-medicines) is required")
 	}
 
 	// 1. Optional enrichment indices (loaded into compact lookup maps before streaming NDCs).
@@ -186,6 +199,7 @@ func RunIngestUS(ctx context.Context, pool *pgxpool.Pool, opts IngestUSOptions) 
 	summary := &IngestUSSummary{
 		VersionID:         versionID,
 		RejectReasons:     map[string]int{},
+		RegionStats:       map[string]RegionReconcileStats{},
 		CuratedSubstances: state.summary.SubstancesCount,
 	}
 
@@ -200,6 +214,10 @@ func RunIngestUS(ctx context.Context, pool *pgxpool.Pool, opts IngestUSOptions) 
 
 	seenSubClasses := map[string]struct{}{}
 	seenDrugByKey := map[string]uuid.UUID{}
+	seenDrugByCrossBorderKey := map[string]uuid.UUID{}
+	for cbKey, cdID := range state.crossBorderKeyToID {
+		seenDrugByCrossBorderKey[cbKey] = cdID
+	}
 	seenProductIDs := map[uuid.UUID]struct{}{}
 
 	recordReject := func(ndc, brand, reason, detail string) {
@@ -336,7 +354,8 @@ func RunIngestUS(ctx context.Context, pool *pgxpool.Pool, opts IngestUSOptions) 
 		return sid
 	}
 
-	if err := sources.StreamOpenFDANDC(opts.OpenFDANDCPath, opts.Limit, func(rec sources.OpenFDANDCRecord) error {
+	if strings.TrimSpace(opts.OpenFDANDCPath) != "" {
+		if err := sources.StreamOpenFDANDC(opts.OpenFDANDCPath, opts.Limit, func(rec sources.OpenFDANDCRecord) error {
 		summary.RecordsScanned++
 
 		if !rec.Finished {
@@ -419,6 +438,7 @@ func RunIngestUS(ctx context.Context, pool *pgxpool.Pool, opts IngestUSOptions) 
 		}
 		slices.Sort(keyParts)
 		canonicalKey := strings.Join(keyParts, "+") + "|" + strings.ToUpper(dosageForm) + "|" + route
+		cbKey := buildCrossBorderKey(keyParts, dosageForm, route)
 
 		// Choose preferred RxCUI (preferring RxNorm SCD if RRF was loaded).
 		preferredRxCUI := selectPreferredRxCUI(rec.OpenFDA.RxCUI, rxnormSCDName)
@@ -430,9 +450,13 @@ func RunIngestUS(ctx context.Context, pool *pgxpool.Pool, opts IngestUSOptions) 
 			// Match against curated seed drug (or earlier bulk drug) carrying the same RxCUI.
 			cdID = state.rxcuiToID[preferredRxCUI]
 			seenDrugByKey[canonicalKey] = cdID
+			seenDrugByCrossBorderKey[cbKey] = cdID
 		} else {
 			cdID = deterministicUUID(versionID, "clinical_drug_bulk", canonicalKey)
 			seenDrugByKey[canonicalKey] = cdID
+			if _, hasCB := seenDrugByCrossBorderKey[cbKey]; !hasCB {
+				seenDrugByCrossBorderKey[cbKey] = cdID
+			}
 
 			var rxcuiPtr *string
 			if preferredRxCUI != "" {
@@ -576,8 +600,47 @@ func RunIngestUS(ctx context.Context, pool *pgxpool.Pool, opts IngestUSOptions) 
 		}
 
 		return nil
-	}); err != nil {
-		return nil, fmt.Errorf("stream openfda ndc: %w", err)
+		}); err != nil {
+			return nil, fmt.Errorf("stream openfda ndc: %w", err)
+		}
+	}
+
+	// 3b. Optional multi-region reconciliation (Health Canada DPD bulk, UK NHS dm+d, EU EMA).
+	regCtx := &regionalStageContext{
+		versionID:                versionID,
+		seenDrugByKey:            seenDrugByKey,
+		seenDrugByCrossBorderKey: seenDrugByCrossBorderKey,
+		seenProductIDs:           seenProductIDs,
+		bulkDrugs:                &bulkDrugs,
+		bulkIngredients:          &bulkIngredients,
+		bulkProducts:             &bulkProducts,
+		bulkPackages:             &bulkPackages,
+		resolveOrCreateSubstance: resolveOrCreateSubstance,
+		addClass:                 addClass,
+		linkSubClass:             linkSubClass,
+		addExtCode:               addExtCode,
+		recordReject:             recordReject,
+	}
+	if strings.TrimSpace(opts.CanadaDPDBulkPath) != "" {
+		st, err := regCtx.stageCanadaDPDBulk(ctx, q, opts.CanadaDPDBulkPath, opts.Limit)
+		if err != nil {
+			return nil, err
+		}
+		summary.RegionStats["canada_dpd"] = st
+	}
+	if strings.TrimSpace(opts.NHSDMDPath) != "" {
+		st, err := regCtx.stageNHSDMDBulk(ctx, q, opts.NHSDMDPath, opts.Limit)
+		if err != nil {
+			return nil, err
+		}
+		summary.RegionStats["nhs_dmd"] = st
+	}
+	if strings.TrimSpace(opts.EMAMedicinesPath) != "" {
+		st, err := regCtx.stageEMABulk(ctx, q, opts.EMAMedicinesPath, opts.Limit)
+		if err != nil {
+			return nil, err
+		}
+		summary.RegionStats["ema_medicines"] = st
 	}
 
 	// 4. Bulk COPY staged rows into PostgreSQL in FK order.
@@ -633,6 +696,7 @@ func RunIngestUS(ctx context.Context, pool *pgxpool.Pool, opts IngestUSOptions) 
 		"bulk_products_added":     summary.BulkProductsAdded,
 		"bulk_packages_added":     summary.BulkPackagesAdded,
 		"bulk_external_codes":     summary.BulkExternalCodes,
+		"region_reconciliation":   summary.RegionStats,
 		"ddi_rules":               state.summary.DDIRulesCount,
 		"dosing_rules":            state.summary.DosingRulesCount,
 		"allergy_rules":           state.summary.AllergyRuleCount,
