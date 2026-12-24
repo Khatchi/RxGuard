@@ -4,7 +4,7 @@
 
 ### Drug Knowledge & Clinical Decision Support (CDS) API
 
-Stateless, PHI-free Go API scaling from a fast local seed to **111k+ US & multi-region marketed drug products** with a pure-Go 5-engine Clinical Decision Support core.
+Stateless, PHI-free Go API scaling from a fast local seed to **111k+ US & multi-region marketed drug products** with a pure-Go 6-engine Clinical Decision Support core.
 
 <br/>
 
@@ -46,17 +46,18 @@ Stateless, PHI-free Go API scaling from a fast local seed to **111k+ US & multi-
 
 <br/>
 
-### 2. Pure-Go 5-Engine Clinical Decision Support
+### 2. Pure-Go 6-Engine Clinical Decision Support
 
-All five engines are deterministic, zero-I/O, exact-decimal (`shopspring/decimal`), race-tested (`go test -race`), and backed by an in-memory per-version rule cache:
+All six engines are deterministic, zero-I/O, exact-decimal (`shopspring/decimal`), race-tested (`go test -race`), and backed by an in-memory per-version rule cache:
 
 | Engine | Clinical Capabilities |
 | :--- | :--- |
 | **Clinical Metrics** | Devine IBW, Adjusted Body Weight (40% factor when ABW > 120% IBW), Mosteller BSA, Cockcroft-Gault CrCl (auto-selecting ABW/IBW/AdjBW with formula output), and race-free CKD-EPI 2021 eGFR |
-| **Drug-Drug Interactions (DDI)** | Directional `precipitant`/`object` CYP450 pairs, ONC High-Priority DDIs, additive QTc prolongation, class-level rules, route exclusions (oral vs. topical NSAIDs), and multi-drug patterns ("Triple Whammy") |
-| **Renal, Weight & Geriatric Dosing** | eGFR vs. CrCl renal tier evaluation, weight-based mg/kg ranges, hard single/daily dose ceilings, and AGS Beers Criteria 2023 geriatric precautions |
+| **Drug-Drug Interactions (DDI)** | Directional `precipitant`/`object` CYP450 pairs, ONC High-Priority DDIs, opioid+benzo boxed warning, anticoagulant+NSAID, QTc prolongation, route exclusions, and multi-drug patterns ("Triple Whammy") |
+| **Renal, Weight & Geriatric Dosing** | eGFR vs. CrCl renal tier evaluation, weight-based mg/kg ranges, hard single/daily dose ceilings (incl. acetaminophen/gabapentin/DOACs), and AGS Beers Criteria 2023 precautions |
 | **Beta-Lactam R1 Allergy** | Exact active-moiety matching (catches combinations), 2022 R1 side-chain cross-reactivity matrix (`negligible` returned as filterable `severity: "info"`), and mandatory escalation for SCAR (`SJS/TEN`, `DRESS`) |
 | **CPIC Pharmacogenomics (PGx)** | Open CPIC Level A/B CSV/TSV importer + expanded rules (`CYP2C19`, `SLCO1B1`, `CYP2C9`, `CYP2D6`, `HLA-B`) with shorthand phenotype normalization (`PM`/`IM`/`UM`/`PF`/`DF`) |
+| **Therapeutic Duplication** | Exact active-moiety overlap (catches combination products & salt forms with route-aware severity) + 12 high-risk outpatient therapeutic classes (dual RAAS, systemic NSAIDs, anticoagulants, statins, opioids, benzos, SSRIs, PPIs) |
 
 <br/>
 
@@ -66,9 +67,9 @@ All five engines are deterministic, zero-I/O, exact-decimal (`shopspring/decimal
 
 - **No Silent False Negatives** — Unknown codes are flagged in `unmapped_inputs`, and unscreened bulk substances (`cds_coverage: "catalog_only"`) are surfaced in `unscreened_medications` + `coverage_summary` with `incomplete_evaluation: true`.
 
-- **Auditable Rules & Pluggable Packs** — Every alert cites primary evidence (PubMed, DailyMed, CPIC) and an immutable `X-Dataset-Version` snapshot. A pluggable `RulePackLoader` supports custom or licensed commercial rule packs without changing the CDS engines.
+- **Auditable Rules & Runtime Plugins** — Every alert cites primary evidence (PubMed, DailyMed, CPIC) and an immutable `X-Dataset-Version` snapshot. Layer private/commercial rule directories (`--extra-rules-dir`) or vendor-neutral JSON/YAML bundles (`--rule-bundle`, see [docs/rule-pack-format.md](docs/rule-pack-format.md)) at runtime with zero Go recompilation.
 
-- **25-Check Clinical Verification Gate** — Automated pharmacist golden safety assertions run inside the staging transaction and block atomic snapshot publication on any regression.
+- **30-Check Clinical Verification Gate** — Automated pharmacist golden safety assertions run inside the staging transaction and block atomic snapshot publication on any regression.
 
 <br/>
 
@@ -83,11 +84,11 @@ flowchart TD
     subgraph API["Go HTTP Service (cmd/api)"]
         MW["Middleware: OTel Trace · Prometheus · Recovery · PHI-Safe Log · SHA-256 Auth · Redis Lua RateLimit"]
         REST["REST v1 (OpenAPI 3.1)<br/>Drugs · Substances · Codes · Datasets"]
-        CDS["Stateless CDS Endpoints<br/>Regimen Review · Metrics · DDI · Dosing · Allergy · PGx"]
+        CDS["Stateless CDS Endpoints<br/>Regimen Review · Metrics · DDI · Dosing · Allergy · PGx · Duplication"]
         FHIR["HL7 FHIR R4<br/>MedicationKnowledge"]
         DOCS["Public Ops & Docs<br/>/healthz · /readyz · /metrics · /docs"]
         CACHE["In-Memory Immutable Rule Cache<br/>(Keyed by dataset_version_id)"]
-        ENGINE["Pure-Go 5-Engine CDS Core<br/>(Zero I/O · shopspring/decimal)"]
+        ENGINE["Pure-Go 6-Engine CDS Core<br/>(Zero I/O · shopspring/decimal)"]
 
         MW --> REST
         MW --> CDS
@@ -100,7 +101,7 @@ flowchart TD
     subgraph Data["Storage & Bulk ETL"]
         PG[("PostgreSQL 16<br/>Declarative SQL · GIN search_document · JSONB")]
         RD[("Redis 7<br/>Atomic Lua Rate Limit · Versioned Cache")]
-        ETL["Streaming Bulk ETL (cmd/etl)<br/>openFDA · UNII · RxNorm · CA DPD · UK dm+d · EU EMA<br/>pgx.CopyFrom → 25-Check Gate → Atomic Flip"]
+        ETL["Streaming Bulk ETL (cmd/etl)<br/>openFDA · UNII · RxNorm · CA DPD · UK dm+d · EU EMA<br/>pgx.CopyFrom → 30-Check Gate → Atomic Flip"]
     end
 
     REST --> PG
@@ -135,12 +136,13 @@ flowchart TD
 
 | Method & Endpoint | Auth | Description |
 | :--- | :---: | :--- |
-| `POST /v1/cds/regimen-review` | API Key | **Flagship** unified 5-engine Medication Regimen Review with `coverage_summary` |
+| `POST /v1/cds/regimen-review` | API Key | **Flagship** unified 6-engine Medication Regimen Review with `coverage_summary` |
 | `POST /v1/cds/metrics/calculate` | API Key | IBW, AdjBW, Mosteller BSA, Cockcroft-Gault CrCl & CKD-EPI 2021 eGFR |
 | `POST /v1/cds/interactions/check` | API Key | Pairwise, class, CYP450, QTc, route-aware & multi-drug DDI evaluation |
 | `POST /v1/cds/dosing/evaluate` | API Key | Renal tiers (eGFR/CrCl), weight targets, single/daily ceilings & AGS Beers flags |
 | `POST /v1/cds/allergies/check` | API Key | Exact moiety, R1 side-chain cross-reactivity (`min_risk_level`) & SCAR escalation |
 | `POST /v1/cds/pgx/check` | API Key | CPIC Level A/B gene-drug evaluator (`CYP2C19`, `SLCO1B1`, `CYP2C9`, `CYP2D6`, `HLA-B`) |
+| `POST /v1/cds/duplications/check` | API Key | Exact active-moiety (incl. combinations) & route-aware therapeutic-class duplication |
 
 <br/>
 
@@ -149,7 +151,7 @@ flowchart TD
 | Method & Endpoint | Auth | Description |
 | :--- | :---: | :--- |
 | `GET /fhir/r4/MedicationKnowledge/{id}` | API Key | HL7 FHIR R4 read-only projection (`application/fhir+json`, `ETag`/`304`) |
-| `GET /docs`, `GET /openapi.yaml` | Public | Interactive Scalar OpenAPI 3.1 UI and raw OpenAPI `2.0.0` specification |
+| `GET /docs`, `GET /openapi.yaml` | Public | Interactive Scalar OpenAPI 3.1 UI and raw OpenAPI `2.1.0` specification |
 | `GET /healthz`, `GET /readyz`, `GET /metrics` | Public | Liveness, Postgres+Redis readiness & Prometheus HTTP/CDS/dataset gauges |
 
 <br/>
@@ -185,7 +187,7 @@ make up
 
 # 2. Apply migrations & publish either the curated seed OR live US FDA bulk catalog
 make migrate
-make seed                         # Fast 16-drug stress-test seed (25-check gate)
+make seed                         # Fast 16-drug stress-test seed (30-check gate)
 # OR:
 make ingest-us-sample LIMIT=1000  # Streams 1,000 live US drugs from openFDA NDC
 # OR:
@@ -241,6 +243,8 @@ go run ./cmd/etl ingest-global \
   --nhs-dmd data/raw/nhs_dmd.zip \
   --ema-medicines data/raw/ema_medicines.csv \
   --cpic-table data/raw/cpic_guidelines.csv \
+  --extra-rules-dir /path/to/private_rules \
+  --rule-bundle /path/to/vendor_bundle.json \
   --verify --publish
 ```
 
@@ -254,7 +258,7 @@ go run ./cmd/etl ingest-global \
 ```bash
 make test              # Race-checked unit & pharmacist golden clinical tests
 make test-integration  # End-to-end suite against live PostgreSQL 16 + Redis 7
-make verify            # Standalone 25-check ETL Clinical Verification Gate
+make verify            # Standalone 30-check ETL Clinical Verification Gate
 make prune             # Atomic leaf-to-root snapshot pruning
 make bench             # Pure-Go CDS engine benchmarks
 make vet               # go vet + sqlc vet

@@ -7,6 +7,7 @@ import (
 	"github.com/Khatchi/rxguard/internal/domain/cds/allergy"
 	"github.com/Khatchi/rxguard/internal/domain/cds/ddi"
 	"github.com/Khatchi/rxguard/internal/domain/cds/dosing"
+	"github.com/Khatchi/rxguard/internal/domain/cds/duplication"
 	"github.com/Khatchi/rxguard/internal/domain/cds/pgx"
 )
 
@@ -14,11 +15,12 @@ import (
 // Because dataset_versions are immutable once published, this snapshot can be safely shared across
 // concurrent requests without copying or per-request Postgres full-table scans.
 type compiledRuleset struct {
-	versionID    string
-	ddiRules     []ddi.Rule
-	dosingRules  []dosing.Rule
-	allergyRules []allergy.CrossReactivityRule
-	pgxRules     []pgx.Rule
+	versionID        string
+	ddiRules         []ddi.Rule
+	dosingRules      []dosing.Rule
+	allergyRules     []allergy.CrossReactivityRule
+	pgxRules         []pgx.Rule
+	duplicationRules []duplication.Rule
 }
 
 type ruleCache struct {

@@ -2,6 +2,7 @@ package etl
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,12 +14,15 @@ import (
 )
 
 // RuleBundle is the vendor-neutral clinical rule payload ingested into a staged dataset snapshot.
+// External or commercial rule converters can emit this schema as JSON or YAML and load it via --rule-bundle.
 type RuleBundle struct {
-	ProviderName string
-	DDIRules     []SeedDDIRule
-	DosingRules  []SeedDosingRule
-	AllergyRules []SeedAllergyRule
-	PGxRules     []SeedPGxRule
+	SchemaVersion    string                `yaml:"schema_version" json:"schema_version,omitempty"`
+	ProviderName     string                `yaml:"provider_name" json:"provider_name,omitempty"`
+	DDIRules         []SeedDDIRule         `yaml:"ddi_rules" json:"ddi_rules,omitempty"`
+	DosingRules      []SeedDosingRule      `yaml:"dosing_rules" json:"dosing_rules,omitempty"`
+	AllergyRules     []SeedAllergyRule     `yaml:"allergy_rules" json:"allergy_rules,omitempty"`
+	PGxRules         []SeedPGxRule         `yaml:"pgx_rules" json:"pgx_rules,omitempty"`
+	DuplicationRules []SeedDuplicationRule `yaml:"duplication_rules" json:"duplication_rules,omitempty"`
 }
 
 // RulePackLoader is the pluggable adapter boundary for loading clinical rules from local YAML packs,
@@ -30,13 +34,14 @@ type RulePackLoader interface {
 }
 
 // YAMLRulePackLoader loads clinical rules from explicit YAML files or whole subdirectories
-// (ddi/, dosing/, allergy/, pgx/) in deterministic sorted filename order.
+// (ddi/, dosing/, allergy/, pgx/, duplication/) in deterministic sorted filename order.
 type YAMLRulePackLoader struct {
-	RulesDir         string
-	DDIRulesPath     string
-	DosingRulesPath  string
-	AllergyRulesPath string
-	PGxRulesPath     string
+	RulesDir             string
+	DDIRulesPath         string
+	DosingRulesPath      string
+	AllergyRulesPath     string
+	PGxRulesPath         string
+	DuplicationRulesPath string
 }
 
 // Name returns the provider label for audit logging.
@@ -112,7 +117,101 @@ func (l YAMLRulePackLoader) Load(_ context.Context) (*RuleBundle, error) {
 		bundle.PGxRules = append(bundle.PGxRules, f.Rules...)
 	}
 
+	dupFiles, err := resolveRuleFiles(l.DuplicationRulesPath, filepath.Join(l.RulesDir, "duplication"))
+	if err != nil {
+		return nil, fmt.Errorf("resolve duplication rule files: %w", err)
+	}
+	for _, path := range dupFiles {
+		raw, err := os.ReadFile(filepath.Clean(path))
+		if err != nil {
+			return nil, fmt.Errorf("read duplication rules %s: %w", path, err)
+		}
+		var f DuplicationRuleFile
+		if err := yaml.Unmarshal(raw, &f); err != nil {
+			return nil, fmt.Errorf("parse duplication rules %s: %w", path, err)
+		}
+		bundle.DuplicationRules = append(bundle.DuplicationRules, f.Rules...)
+	}
+
 	return bundle, nil
+}
+
+// BundleFileRuleLoader loads a single vendor-neutral RuleBundle file in JSON or YAML format,
+// allowing external converters (FDB, Medi-Span, DrugBank, hospital formulary) to plug in at runtime
+// with zero Go recompilation.
+type BundleFileRuleLoader struct {
+	Path string
+}
+
+// Name returns the provider label for audit logging.
+func (l BundleFileRuleLoader) Name() string {
+	return "rule-bundle:" + filepath.Base(strings.TrimSpace(l.Path))
+}
+
+// Load reads, parses, and validates a JSON or YAML RuleBundle file.
+func (l BundleFileRuleLoader) Load(_ context.Context) (*RuleBundle, error) {
+	cleanPath := filepath.Clean(strings.TrimSpace(l.Path))
+	if cleanPath == "" || cleanPath == "." {
+		return &RuleBundle{ProviderName: l.Name()}, nil
+	}
+	raw, err := os.ReadFile(filepath.Clean(cleanPath))
+	if err != nil {
+		return nil, fmt.Errorf("read rule bundle %s: %w", cleanPath, err)
+	}
+	var bundle RuleBundle
+	switch strings.ToLower(filepath.Ext(cleanPath)) {
+	case ".json":
+		if err := json.Unmarshal(raw, &bundle); err != nil {
+			return nil, fmt.Errorf("parse json rule bundle %s: %w", cleanPath, err)
+		}
+	case ".yaml", ".yml":
+		if err := yaml.Unmarshal(raw, &bundle); err != nil {
+			return nil, fmt.Errorf("parse yaml rule bundle %s: %w", cleanPath, err)
+		}
+	default:
+		return nil, fmt.Errorf("unsupported rule bundle extension %q (expected .json, .yaml, or .yml)", filepath.Ext(cleanPath))
+	}
+	if bundle.ProviderName == "" {
+		bundle.ProviderName = l.Name()
+	}
+	if err := validateRuleBundle(&bundle); err != nil {
+		return nil, fmt.Errorf("invalid rule bundle %s: %w", cleanPath, err)
+	}
+	return &bundle, nil
+}
+
+func validateRuleBundle(b *RuleBundle) error {
+	for i, r := range b.DDIRules {
+		if strings.TrimSpace(r.RuleID) == "" {
+			return fmt.Errorf("ddi_rules[%d] missing rule_id", i)
+		}
+	}
+	for i, r := range b.DosingRules {
+		if strings.TrimSpace(r.RuleID) == "" {
+			return fmt.Errorf("dosing_rules[%d] missing rule_id", i)
+		}
+	}
+	for i, r := range b.AllergyRules {
+		if strings.TrimSpace(r.RuleID) == "" {
+			return fmt.Errorf("allergy_rules[%d] missing rule_id", i)
+		}
+	}
+	for i, r := range b.PGxRules {
+		if strings.TrimSpace(r.RuleID) == "" {
+			return fmt.Errorf("pgx_rules[%d] missing rule_id", i)
+		}
+	}
+	for i, r := range b.DuplicationRules {
+		if strings.TrimSpace(r.RuleID) == "" {
+			return fmt.Errorf("duplication_rules[%d] missing rule_id", i)
+		}
+		switch r.Severity {
+		case "contraindicated", "major", "moderate", "minor":
+		default:
+			return fmt.Errorf("duplication_rules[%d] (%s) invalid severity %q", i, r.RuleID, r.Severity)
+		}
+	}
+	return nil
 }
 
 // CPICTableRuleLoader adapts an open CPIC CSV/TSV/ZIP table into the pluggable RulePackLoader interface.
@@ -182,6 +281,7 @@ func (c CompositeRuleLoader) Load(ctx context.Context) (*RuleBundle, error) {
 	dosingIdx := map[string]int{}
 	allergyIdx := map[string]int{}
 	pgxIdx := map[string]int{}
+	dupIdx := map[string]int{}
 
 	for _, loader := range c.Loaders {
 		if loader == nil {
@@ -225,6 +325,14 @@ func (c CompositeRuleLoader) Load(ctx context.Context) (*RuleBundle, error) {
 			}
 			pgxIdx[r.RuleID] = len(merged.PGxRules)
 			merged.PGxRules = append(merged.PGxRules, r)
+		}
+		for _, r := range b.DuplicationRules {
+			if i, exists := dupIdx[r.RuleID]; exists {
+				merged.DuplicationRules[i] = r
+				continue
+			}
+			dupIdx[r.RuleID] = len(merged.DuplicationRules)
+			merged.DuplicationRules = append(merged.DuplicationRules, r)
 		}
 	}
 	return merged, nil

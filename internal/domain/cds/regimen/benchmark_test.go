@@ -6,6 +6,7 @@ import (
 	"github.com/Khatchi/rxguard/internal/domain/cds/allergy"
 	"github.com/Khatchi/rxguard/internal/domain/cds/ddi"
 	"github.com/Khatchi/rxguard/internal/domain/cds/dosing"
+	"github.com/Khatchi/rxguard/internal/domain/cds/duplication"
 	"github.com/Khatchi/rxguard/internal/domain/cds/metrics"
 	"github.com/Khatchi/rxguard/internal/domain/cds/pgx"
 	"github.com/shopspring/decimal"
@@ -41,6 +42,11 @@ func BenchmarkReview_FullGeriatricRegimen(b *testing.B) {
 		},
 		PGxMeds: []pgx.MedicationContext{
 			{DisplayName: "Clopidogrel 75 mg", SubstanceUNIIs: []string{"A74586SNO7"}},
+		},
+		DuplicationMeds: []duplication.MedicationContext{
+			{DisplayName: "Lisinopril 10 mg", Route: "ORAL", Ingredients: []duplication.IngredientRef{{UNII: "E7199S1YWR", INN: "lisinopril", Name: "Lisinopril"}}, ATCCodes: []string{"C09AA03"}},
+			{DisplayName: "Ibuprofen 400 mg", Route: "ORAL", Ingredients: []duplication.IngredientRef{{UNII: "WK2XYI10QM", INN: "ibuprofen", Name: "Ibuprofen"}}, ATCCodes: []string{"M01AE01"}},
+			{DisplayName: "Naproxen 500 mg", Route: "ORAL", Ingredients: []duplication.IngredientRef{{INN: "naproxen", Name: "Naproxen"}}},
 		},
 		Allergies: []allergy.AllergyContext{
 			{AllergenName: "Amoxicillin", SubstanceUNII: "804826J2HU", R1Groups: []string{"R1_AMINO_PENICILLIN"}, ReactionType: allergy.ReactionIgEAnaphylaxis},
@@ -80,6 +86,9 @@ func BenchmarkReview_FullGeriatricRegimen(b *testing.B) {
 		},
 		PGxRules: []pgx.Rule{
 			{RuleID: "PGX-CYP2C19-CLOPIDOGREL-PM", Gene: "CYP2C19", Phenotype: "Poor Metabolizer", SubstanceUNII: "A74586SNO7", SubstanceName: "Clopidogrel", CPICLevel: "A", Recommendation: "Avoid clopidogrel; use prasugrel or ticagrelor."},
+		},
+		DuplicationRules: []duplication.Rule{
+			{RuleID: "DUP-CLASS-NSAID-SYSTEMIC", ClassLabel: "Systemic NSAIDs", Severity: ddi.SeverityMajor, MaxAllowed: 1, MatchSpec: duplication.MatchSpec{ATCPrefixes: []string{"M01A"}, INNList: []string{"ibuprofen", "naproxen"}, ExcludeRoutes: []string{"TOPICAL"}}},
 		},
 	}
 

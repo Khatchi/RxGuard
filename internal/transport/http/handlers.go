@@ -100,6 +100,7 @@ func NewRouter(svc *app.Service, logger *slog.Logger, opts RouterOptions) http.H
 			r.Post("/dosing/evaluate", s.handleEvaluateDosing)
 			r.Post("/allergies/check", s.handleCheckAllergies)
 			r.Post("/pgx/check", s.handleCheckPGx)
+			r.Post("/duplications/check", s.handleCheckDuplications)
 			r.Post("/regimen-review", s.handleReviewRegimen)
 		})
 	})
@@ -346,6 +347,24 @@ func (s *Server) handleCheckPGx(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res.DatasetVersion, res)
 }
 
+// handleCheckDuplications screens a regimen for exact active-ingredient and therapeutic-class duplication.
+func (s *Server) handleCheckDuplications(w http.ResponseWriter, r *http.Request) {
+	var req app.DuplicationCheckRequest
+	if err := decodeStrictJSON(w, r, 1<<20, &req); err != nil {
+		writeProblem(w, r, http.StatusBadRequest, "malformed-json", "Invalid Request Body", err.Error())
+		return
+	}
+	res, err := s.svc.CheckDuplications(r.Context(), req)
+	if err != nil {
+		s.handleServiceError(w, r, err)
+		return
+	}
+	for _, a := range res.Alerts {
+		s.metrics.RecordCDSAlert("duplication", string(a.Severity))
+	}
+	writeJSON(w, http.StatusOK, res.DatasetVersion, res)
+}
+
 func (s *Server) handleReviewRegimen(w http.ResponseWriter, r *http.Request) {
 	var req app.RegimenReviewRequest
 	if err := decodeStrictJSON(w, r, 1<<20, &req); err != nil {
@@ -368,6 +387,9 @@ func (s *Server) handleReviewRegimen(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, a := range res.PGxAlerts {
 		s.metrics.RecordCDSAlert("pgx", string(a.Severity))
+	}
+	for _, a := range res.DuplicationAlerts {
+		s.metrics.RecordCDSAlert("duplication", string(a.Severity))
 	}
 	writeJSON(w, http.StatusOK, res.DatasetVersion, res)
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/Khatchi/rxguard/internal/domain/cds/allergy"
 	"github.com/Khatchi/rxguard/internal/domain/cds/ddi"
 	"github.com/Khatchi/rxguard/internal/domain/cds/dosing"
+	"github.com/Khatchi/rxguard/internal/domain/cds/duplication"
 	"github.com/Khatchi/rxguard/internal/domain/cds/metrics"
 	"github.com/Khatchi/rxguard/internal/domain/cds/pgx"
 	"github.com/Khatchi/rxguard/internal/domain/cds/regimen"
@@ -109,6 +110,25 @@ type PGxCheckResponse struct {
 	Disclaimer            string                 `json:"disclaimer"`
 }
 
+// DuplicationCheckRequest specifies medications to screen for exact-moiety and class duplication.
+type DuplicationCheckRequest struct {
+	Medications []MedicationInput `json:"medications"`
+}
+
+// DuplicationCheckResponse reports exact active-ingredient and therapeutic-class duplication findings.
+type DuplicationCheckResponse struct {
+	DatasetVersion        string                 `json:"dataset_version"`
+	EvaluatedAt           time.Time              `json:"evaluated_at"`
+	IncompleteEvaluation  bool                   `json:"incomplete_evaluation"`
+	UnmappedInputs        []ddi.UnmappedInput    `json:"unmapped_inputs"`
+	UnscreenedMedications []UnscreenedMedication `json:"unscreened_medications"`
+	CoverageSummary       CoverageSummary        `json:"coverage_summary"`
+	HighestSeverity       ddi.Severity           `json:"highest_severity"`
+	TotalFound            int                    `json:"total_found"`
+	Alerts                []duplication.Alert    `json:"alerts"`
+	Disclaimer            string                 `json:"disclaimer"`
+}
+
 type RegimenReviewRequest struct {
 	Medications  []MedicationInput     `json:"medications"`
 	Allergies    []AllergyInput        `json:"allergies,omitempty"`
@@ -130,6 +150,7 @@ type RegimenReviewResponse struct {
 	DosingAlerts          []dosing.Alert          `json:"dosing_alerts"`
 	AllergyAlerts         []allergy.Alert         `json:"allergy_alerts"`
 	PGxAlerts             []pgx.Alert             `json:"pgx_alerts"`
+	DuplicationAlerts     []duplication.Alert     `json:"duplication_alerts"`
 	Disclaimer            string                  `json:"disclaimer"`
 }
 
@@ -139,6 +160,7 @@ type resolvedMed struct {
 	Route        string
 	SubstanceIDs []uuid.UUID
 	UNIIs        []string
+	Ingredients  []duplication.IngredientRef
 	Coverage     CoverageLevel
 	Dose         *dosing.PrescribedDose
 }
@@ -305,7 +327,47 @@ func (s *Service) CheckPGx(ctx context.Context, req PGxCheckRequest) (*PGxCheckR
 	}, nil
 }
 
-// ReviewRegimen runs unified clinical metrics, DDI, dosing, allergy, and CPIC PGx evaluation in one stateless call.
+// CheckDuplications evaluates exact active-moiety and therapeutic-class duplications across a regimen.
+func (s *Service) CheckDuplications(ctx context.Context, req DuplicationCheckRequest) (*DuplicationCheckResponse, error) {
+	if len(req.Medications) == 0 || len(req.Medications) > 50 {
+		return nil, fmt.Errorf("%w: medications must contain between 1 and 50 items", ErrInvalidInput)
+	}
+	ver, err := s.activeVersionID(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	meds, unmapped, err := s.resolveMedicationInputs(ctx, ver, req.Medications)
+	if err != nil {
+		return nil, err
+	}
+	atcBySub, _, err := s.batchLoadClasses(ctx, meds, nil)
+	if err != nil {
+		return nil, err
+	}
+	ruleset, err := s.getRuleset(ctx, ver)
+	if err != nil {
+		return nil, err
+	}
+
+	dupMeds := buildDuplicationMedContexts(meds, atcBySub)
+	eval := duplication.Evaluate(dupMeds, ruleset.duplicationRules, unmapped)
+	unscreened, covSummary := summarizeCoverage(meds, unmapped)
+	return &DuplicationCheckResponse{
+		DatasetVersion:        ver,
+		EvaluatedAt:           time.Now().UTC(),
+		IncompleteEvaluation:  eval.IncompleteEvaluation || len(unscreened) > 0,
+		UnmappedInputs:        eval.UnmappedInputs,
+		UnscreenedMedications: unscreened,
+		CoverageSummary:       covSummary,
+		HighestSeverity:       eval.HighestSeverity,
+		TotalFound:            eval.TotalFound,
+		Alerts:                eval.Alerts,
+		Disclaimer:            ClinicalDisclaimer,
+	}, nil
+}
+
+// ReviewRegimen runs unified clinical metrics, DDI, dosing, allergy, CPIC PGx, and duplication evaluation in one stateless call.
 func (s *Service) ReviewRegimen(ctx context.Context, req RegimenReviewRequest) (*RegimenReviewResponse, error) {
 	if len(req.Medications) == 0 || len(req.Medications) > 50 {
 		return nil, fmt.Errorf("%w: medications must contain between 1 and 50 items", ErrInvalidInput)
@@ -364,19 +426,21 @@ func (s *Service) ReviewRegimen(ctx context.Context, req RegimenReviewRequest) (
 	}
 
 	res, err := regimen.Review(regimen.Input{
-		DDIMeds:      ddiMeds,
-		DosingOrders: dosingOrders,
-		AllergyMeds:  buildAllergyMedContexts(meds, r1BySub),
-		PGxMeds:      pgxMeds,
-		Allergies:    buildAllergyContexts(als, r1BySub),
-		Genotypes:    req.Genotypes,
-		Patient:      req.Patient,
-		AllergyOpts:  allergy.Options{MinRiskLevel: minRisk},
-		DDIRules:     ruleset.ddiRules,
-		DosingRules:  ruleset.dosingRules,
-		AllergyRules: ruleset.allergyRules,
-		PGxRules:     ruleset.pgxRules,
-		Unmapped:     unmapped,
+		DDIMeds:          ddiMeds,
+		DosingOrders:     dosingOrders,
+		AllergyMeds:      buildAllergyMedContexts(meds, r1BySub),
+		PGxMeds:          pgxMeds,
+		DuplicationMeds:  buildDuplicationMedContexts(meds, atcBySub),
+		Allergies:        buildAllergyContexts(als, r1BySub),
+		Genotypes:        req.Genotypes,
+		Patient:          req.Patient,
+		AllergyOpts:      allergy.Options{MinRiskLevel: minRisk},
+		DDIRules:         ruleset.ddiRules,
+		DosingRules:      ruleset.dosingRules,
+		AllergyRules:     ruleset.allergyRules,
+		PGxRules:         ruleset.pgxRules,
+		DuplicationRules: ruleset.duplicationRules,
+		Unmapped:         unmapped,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
@@ -396,6 +460,7 @@ func (s *Service) ReviewRegimen(ctx context.Context, req RegimenReviewRequest) (
 		DosingAlerts:          res.DosingAlerts,
 		AllergyAlerts:         res.AllergyAlerts,
 		PGxAlerts:             res.PGxAlerts,
+		DuplicationAlerts:     res.DuplicationAlerts,
 		Disclaimer:            ClinicalDisclaimer,
 	}, nil
 }
@@ -446,6 +511,7 @@ func (s *Service) expandMatchesToMed(ctx context.Context, ver, inputCode string,
 		}
 		subIDs := make([]uuid.UUID, 0, len(ings))
 		uniis := make([]string, 0, len(ings))
+		ingRefs := make([]duplication.IngredientRef, 0, len(ings))
 		covLevels := make([]string, 0, len(ings))
 		for _, ing := range ings {
 			subIDs = append(subIDs, ing.SubstanceID)
@@ -453,16 +519,31 @@ func (s *Service) expandMatchesToMed(ctx context.Context, ver, inputCode string,
 			if ing.SubstanceUnii.Valid {
 				uniis = append(uniis, ing.SubstanceUnii.String)
 			}
-			// Expand salt -> parent moiety so moiety-level rules match salt formulations.
+			ref := duplication.IngredientRef{
+				UNII: ing.SubstanceUnii.String,
+				INN:  ing.SubstanceInnName,
+				Name: ing.SubstanceDisplayName,
+			}
+			// Expand salt -> parent moiety so moiety-level rules and exact duplication match salt forms.
 			if ing.ParentMoietyID.Valid {
 				subIDs = append(subIDs, ing.ParentMoietyID.UUID)
 				if parent, err := s.q.GetSubstanceByID(ctx, sqlcgen.GetSubstanceByIDParams{
 					SubstanceID:      ing.ParentMoietyID.UUID,
 					DatasetVersionID: ver,
-				}); err == nil && parent.Unii.Valid {
-					uniis = append(uniis, parent.Unii.String)
+				}); err == nil {
+					if parent.Unii.Valid {
+						uniis = append(uniis, parent.Unii.String)
+						ref.UNII = parent.Unii.String
+					}
+					if parent.InnName != "" {
+						ref.INN = parent.InnName
+					}
+					if parent.DisplayName != "" {
+						ref.Name = parent.DisplayName
+					}
 				}
 			}
+			ingRefs = append(ingRefs, ref)
 		}
 		return resolvedMed{
 			InputCode:    inputCode,
@@ -470,6 +551,7 @@ func (s *Service) expandMatchesToMed(ctx context.Context, ver, inputCode string,
 			Route:        cd.Route,
 			SubstanceIDs: subIDs,
 			UNIIs:        uniis,
+			Ingredients:  ingRefs,
 			Coverage:     aggregateCoverage(covLevels),
 			Dose:         dose,
 		}, nil
@@ -490,8 +572,13 @@ func (s *Service) expandMatchesToMed(ctx context.Context, ver, inputCode string,
 		Route:        "ORAL",
 		SubstanceIDs: []uuid.UUID{sub.SubstanceID},
 		UNIIs:        uniis,
-		Coverage:     parseCoverageLevel(sub.CdsCoverage),
-		Dose:         dose,
+		Ingredients: []duplication.IngredientRef{{
+			UNII: sub.Unii.String,
+			INN:  sub.InnName,
+			Name: sub.DisplayName,
+		}},
+		Coverage: parseCoverageLevel(sub.CdsCoverage),
+		Dose:     dose,
 	}, nil
 }
 
@@ -731,6 +818,32 @@ func (s *Service) loadPGxRules(ctx context.Context, ver string) ([]pgx.Rule, err
 	return rules, nil
 }
 
+// loadDuplicationRules parses compiled therapeutic duplication rules for one dataset snapshot.
+func (s *Service) loadDuplicationRules(ctx context.Context, ver string) ([]duplication.Rule, error) {
+	raw, err := s.q.ListDuplicationRulesByVersion(ctx, ver)
+	if err != nil {
+		return nil, fmt.Errorf("list duplication rules: %w", err)
+	}
+	rules := make([]duplication.Rule, 0, len(raw))
+	for _, r := range raw {
+		spec, cits, err := duplication.ParseRuleSpec(r.MatchSpec, r.Citations)
+		if err != nil {
+			return nil, fmt.Errorf("parse duplication rule %s: %w", r.RuleID, err)
+		}
+		rules = append(rules, duplication.Rule{
+			RuleID:            r.RuleID,
+			ClassLabel:        r.ClassLabel,
+			Severity:          ddi.Severity(r.Severity),
+			MaxAllowed:        int(r.MaxAllowed),
+			MatchSpec:         spec,
+			ClinicalRationale: r.ClinicalRationale,
+			Management:        r.Management,
+			Citations:         cits,
+		})
+	}
+	return rules, nil
+}
+
 func (s *Service) getRuleset(ctx context.Context, ver string) (*compiledRuleset, error) {
 	if s.rules == nil {
 		return s.loadCompiledRuleset(ctx, ver)
@@ -755,13 +868,40 @@ func (s *Service) loadCompiledRuleset(ctx context.Context, ver string) (*compile
 	if err != nil {
 		return nil, err
 	}
+	dupRules, err := s.loadDuplicationRules(ctx, ver)
+	if err != nil {
+		return nil, err
+	}
 	return &compiledRuleset{
-		versionID:    ver,
-		ddiRules:     ddiRules,
-		dosingRules:  dosingRules,
-		allergyRules: allergyRules,
-		pgxRules:     pgxRules,
+		versionID:        ver,
+		ddiRules:         ddiRules,
+		dosingRules:      dosingRules,
+		allergyRules:     allergyRules,
+		pgxRules:         pgxRules,
+		duplicationRules: dupRules,
 	}, nil
+}
+
+// buildDuplicationMedContexts projects resolved medications and batched ATC classes into duplication inputs.
+func buildDuplicationMedContexts(meds []resolvedMed, atcBySub map[uuid.UUID][]string) []duplication.MedicationContext {
+	out := make([]duplication.MedicationContext, 0, len(meds))
+	for _, m := range meds {
+		atcSet := map[string]bool{}
+		for _, sid := range m.SubstanceIDs {
+			for _, code := range atcBySub[sid] {
+				atcSet[code] = true
+			}
+		}
+		out = append(out, duplication.MedicationContext{
+			InputCode:      m.InputCode,
+			DisplayName:    m.DisplayName,
+			Route:          m.Route,
+			Ingredients:    m.Ingredients,
+			SubstanceUNIIs: m.UNIIs,
+			ATCCodes:       slices.Sorted(maps.Keys(atcSet)),
+		})
+	}
+	return out
 }
 
 func buildDDIMedContexts(meds []resolvedMed, atcBySub map[uuid.UUID][]string) []ddi.MedicationContext {

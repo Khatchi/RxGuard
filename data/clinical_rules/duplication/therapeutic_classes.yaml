@@ -1,0 +1,308 @@
+schema_version: "1.0"
+rules:
+  - rule_id: "DUP-CLASS-RAAS"
+    class_label: "RAAS Inhibitors (ACE Inhibitor / ARB / Aliskiren)"
+    severity: "contraindicated"
+    max_allowed: 1
+    match_spec:
+      atc_prefixes: ["C09A", "C09B", "C09C", "C09D", "C09X"]
+      inn_list:
+        - "lisinopril"
+        - "enalapril"
+        - "ramipril"
+        - "benazepril"
+        - "captopril"
+        - "fosinopril"
+        - "quinapril"
+        - "perindopril"
+        - "losartan"
+        - "valsartan"
+        - "irbesartan"
+        - "olmesartan"
+        - "candesartan"
+        - "telmisartan"
+        - "azilsartan"
+        - "aliskiren"
+    clinical_rationale: >
+      Dual renin-angiotensin-aldosterone system (RAAS) blockade significantly increases risks of
+      hyperkalemia, severe hypotension, syncope, and acute kidney injury with no mortality benefit.
+    management: >
+      Discontinue one RAAS inhibitor and optimize monotherapy dosing; monitor serum potassium,
+      blood pressure, and serum creatinine closely.
+    citations:
+      - source: "NEJM"
+        title: "Telmisartan, Ramipril, or Both in Patients at High Risk for Vascular Events (ONTARGET)"
+        pmid: "18378520"
+
+  - rule_id: "DUP-CLASS-ORAL-ANTICOAG"
+    class_label: "Oral Anticoagulants (Warfarin / DOACs)"
+    severity: "contraindicated"
+    max_allowed: 1
+    match_spec:
+      atc_prefixes: ["B01AA", "B01AE", "B01AF"]
+      inn_list:
+        - "warfarin"
+        - "apixaban"
+        - "rivaroxaban"
+        - "dabigatran"
+        - "edoxaban"
+    clinical_rationale: >
+      Concurrent administration of two oral anticoagulants causes severe additive bleeding and
+      hemorrhage risk unless strictly supervised during a brief warfarin-bridge transition.
+    management: >
+      Confirm whether the patient is transitioning between anticoagulants; otherwise discontinue
+      the redundant anticoagulant immediately and assess for bleeding.
+    citations:
+      - source: "ISMP"
+        title: "ISMP List of High-Alert Medications in Acute Care Settings — Anticoagulants"
+        url: "https://www.ismp.org/recommendations/high-alert-medications-acute-list"
+
+  - rule_id: "DUP-CLASS-NSAID-SYSTEMIC"
+    class_label: "Systemic NSAIDs"
+    severity: "major"
+    max_allowed: 1
+    match_spec:
+      atc_prefixes: ["M01A"]
+      inn_list:
+        - "ibuprofen"
+        - "naproxen"
+        - "diclofenac"
+        - "meloxicam"
+        - "celecoxib"
+        - "ketorolac"
+        - "indomethacin"
+        - "piroxicam"
+        - "nabumetone"
+        - "etodolac"
+        - "sulindac"
+      exclude_routes: ["TOPICAL", "OPHTHALMIC", "OTIC"]
+    clinical_rationale: >
+      Concurrent systemic NSAIDs compound gastrointestinal ulceration/bleeding, acute kidney injury,
+      and cardiovascular thrombotic risk without meaningful additional analgesia.
+    management: >
+      Consolidate to a single systemic NSAID at the lowest effective dose for the shortest duration,
+      or substitute non-NSAID analgesia (e.g., acetaminophen or localized topical therapy).
+    citations:
+      - source: "FDA DailyMed SPL"
+        title: "NSAID Class Prescribing Information — Gastrointestinal, Renal, and Cardiovascular Risks"
+        url: "https://dailymed.nlm.nih.gov/"
+
+  - rule_id: "DUP-CLASS-STATIN"
+    class_label: "HMG-CoA Reductase Inhibitors (Statins)"
+    severity: "major"
+    max_allowed: 1
+    match_spec:
+      atc_prefixes: ["C10AA"]
+      inn_list:
+        - "simvastatin"
+        - "atorvastatin"
+        - "rosuvastatin"
+        - "pravastatin"
+        - "lovastatin"
+        - "fluvastatin"
+        - "pitavastatin"
+    clinical_rationale: >
+      Duplicate statin therapy markedly increases dose-dependent myopathy, hepatotoxicity, and
+      rhabdomyolysis risk without clinical justification.
+    management: >
+      Reconcile lipid therapy to a single statin regimen at the target intensity.
+    citations:
+      - source: "AHA/ACC"
+        title: "Guideline on the Management of Blood Cholesterol"
+        pmid: "30586774"
+
+  - rule_id: "DUP-CLASS-OPIOID"
+    class_label: "Opioid Analgesics (Multiple Distinct Agents)"
+    severity: "major"
+    max_allowed: 1
+    match_spec:
+      atc_prefixes: ["N02A"]
+      inn_list:
+        - "oxycodone"
+        - "hydrocodone"
+        - "morphine"
+        - "hydromorphone"
+        - "fentanyl"
+        - "tramadol"
+        - "methadone"
+        - "codeine"
+        - "oxymorphone"
+        - "tapentadol"
+    clinical_rationale: >
+      Concurrent distinct opioid analgesics substantially elevate cumulative morphine milligram
+      equivalents (MME), CNS sedation, and fatal respiratory depression risk.
+    management: >
+      Verify whether scheduled extended-release plus breakthrough immediate-release therapy is
+      explicitly documented (e.g., palliative care); otherwise consolidate opioids and ensure naloxone availability.
+    citations:
+      - source: "CDC"
+        title: "CDC Clinical Practice Guideline for Prescribing Opioids for Pain — United States, 2022"
+        pmid: "36327391"
+
+  - rule_id: "DUP-CLASS-BENZODIAZEPINE"
+    class_label: "Benzodiazepines"
+    severity: "major"
+    max_allowed: 1
+    match_spec:
+      atc_prefixes: ["N05BA", "N05CD"]
+      inn_list:
+        - "lorazepam"
+        - "alprazolam"
+        - "clonazepam"
+        - "diazepam"
+        - "temazepam"
+        - "midazolam"
+        - "chlordiazepoxide"
+        - "oxazepam"
+        - "triazolam"
+    clinical_rationale: >
+      Concurrent benzodiazepines produce additive psychomotor impairment, falls, delirium, and
+      respiratory depression, particularly in older adults.
+    management: >
+      Consolidate to a single agent where clinically appropriate and avoid abrupt discontinuation
+      in physically dependent patients; evaluate gradual taper.
+    citations:
+      - source: "J Am Geriatr Soc"
+        title: "American Geriatrics Society 2023 Updated AGS Beers Criteria"
+        pmid: "37139824"
+
+  - rule_id: "DUP-CLASS-SSRI-SNRI"
+    class_label: "Serotonergic Antidepressants (SSRI / SNRI)"
+    severity: "major"
+    max_allowed: 1
+    match_spec:
+      atc_prefixes: ["N06AB", "N06AX16", "N06AX21", "N06AX23"]
+      inn_list:
+        - "sertraline"
+        - "fluoxetine"
+        - "citalopram"
+        - "escitalopram"
+        - "paroxetine"
+        - "fluvoxamine"
+        - "venlafaxine"
+        - "desvenlafaxine"
+        - "duloxetine"
+    clinical_rationale: >
+      Concurrent SSRI/SNRI therapy increases risk of serotonin syndrome, hyponatremia (SIADH),
+      QT prolongation, and GI bleeding unless carefully supervised during a cross-taper.
+    management: >
+      Confirm whether an active cross-taper is underway; otherwise discontinue the duplicate
+      serotonergic agent and monitor for neuromuscular or autonomic toxicity.
+    citations:
+      - source: "NEJM"
+        title: "The Serotonin Syndrome"
+        pmid: "15772327"
+
+  - rule_id: "DUP-CLASS-BETA-BLOCKER-SYSTEMIC"
+    class_label: "Systemic Beta-Adrenergic Blockers"
+    severity: "major"
+    max_allowed: 1
+    match_spec:
+      atc_prefixes: ["C07A"]
+      inn_list:
+        - "metoprolol"
+        - "atenolol"
+        - "carvedilol"
+        - "propranolol"
+        - "bisoprolol"
+        - "nebivolol"
+        - "labetalol"
+        - "nadolol"
+        - "sotalol"
+      exclude_routes: ["OPHTHALMIC"]
+    clinical_rationale: >
+      Duplicate systemic beta-blockers increase risk of severe bradycardia, AV nodal heart block,
+      hypotension, and bronchospasm.
+    management: >
+      Reconcile to a single beta-blocker appropriate for the patient's cardiovascular indication
+      and monitor heart rate and blood pressure.
+    citations:
+      - source: "FDA DailyMed SPL"
+        title: "Beta-Blocker Class Labeling — Bradycardia and Heart Block"
+        url: "https://dailymed.nlm.nih.gov/"
+
+  - rule_id: "DUP-CLASS-SULFONYLUREA"
+    class_label: "Sulfonylureas"
+    severity: "major"
+    max_allowed: 1
+    match_spec:
+      atc_prefixes: ["A10BB"]
+      inn_list:
+        - "glipizide"
+        - "glyburide"
+        - "glibenclamide"
+        - "glimepiride"
+    clinical_rationale: >
+      Concurrent sulfonylureas cause excessive insulin secretion and prolonged severe hypoglycemia.
+    management: >
+      Discontinue the duplicate sulfonylurea and monitor capillary blood glucose closely.
+    citations:
+      - source: "Diabetes Care"
+        title: "ADA Standards of Care in Diabetes — Pharmacologic Approaches to Glycemic Treatment"
+        url: "https://diabetesjournals.org/care"
+
+  - rule_id: "DUP-CLASS-PPI"
+    class_label: "Proton Pump Inhibitors (PPIs)"
+    severity: "moderate"
+    max_allowed: 1
+    match_spec:
+      atc_prefixes: ["A02BC"]
+      inn_list:
+        - "omeprazole"
+        - "esomeprazole"
+        - "pantoprazole"
+        - "lansoprazole"
+        - "rabeprazole"
+        - "dexlansoprazole"
+    clinical_rationale: >
+      Duplicate PPI therapy offers no therapeutic advantage over optimized single-agent dosing while
+      increasing pill burden and risks of hypomagnesemia, C. difficile infection, and fractures.
+    management: >
+      Consolidate to a single proton pump inhibitor at the appropriate frequency.
+    citations:
+      - source: "Gastroenterology"
+        title: "AGA Clinical Practice Update on De-Prescribing of Proton Pump Inhibitors"
+        pmid: "35183361"
+
+  - rule_id: "DUP-CLASS-THIAZIDE"
+    class_label: "Thiazide and Thiazide-Like Diuretics"
+    severity: "moderate"
+    max_allowed: 1
+    match_spec:
+      atc_prefixes: ["C03AA", "C03BA"]
+      inn_list:
+        - "hydrochlorothiazide"
+        - "chlorthalidone"
+        - "indapamide"
+        - "metolazone"
+    clinical_rationale: >
+      Duplicate thiazide diuretics heighten risks of hypokalemia, hyponatremia, orthostatic
+      hypotension, and prerenal azotemia.
+    management: >
+      Reconcile to a single thiazide or thiazide-like diuretic and check basic metabolic panel.
+    citations:
+      - source: "Hypertension"
+        title: "ACC/AHA High Blood Pressure Clinical Practice Guideline"
+        pmid: "29133354"
+
+  - rule_id: "DUP-CLASS-DHP-CCB"
+    class_label: "Dihydropyridine Calcium Channel Blockers"
+    severity: "moderate"
+    max_allowed: 1
+    match_spec:
+      atc_prefixes: ["C08CA"]
+      inn_list:
+        - "amlodipine"
+        - "nifedipine"
+        - "felodipine"
+        - "nicardipine"
+        - "isradipine"
+    clinical_rationale: >
+      Concurrent dihydropyridine calcium channel blockers cause additive peripheral vasodilation,
+      hypotension, reflex tachycardia, and peripheral edema.
+    management: >
+      Discontinue the redundant calcium channel blocker and adjust the remaining agent as needed.
+    citations:
+      - source: "Hypertension"
+        title: "ACC/AHA High Blood Pressure Clinical Practice Guideline"
+        pmid: "29133354"

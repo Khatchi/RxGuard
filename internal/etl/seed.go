@@ -19,11 +19,11 @@ import (
 )
 
 type SeedFile struct {
-	SchemaVersion string            `yaml:"schema_version"`
-	DatasetTag    string            `yaml:"dataset_tag"`
-	Sources       []SeedSource      `yaml:"sources"`
-	PharmClasses  []SeedPharmClass  `yaml:"pharm_classes"`
-	Substances    []SeedSubstance   `yaml:"substances"`
+	SchemaVersion string             `yaml:"schema_version"`
+	DatasetTag    string             `yaml:"dataset_tag"`
+	Sources       []SeedSource       `yaml:"sources"`
+	PharmClasses  []SeedPharmClass   `yaml:"pharm_classes"`
+	Substances    []SeedSubstance    `yaml:"substances"`
 	ClinicalDrugs []SeedClinicalDrug `yaml:"clinical_drugs"`
 }
 
@@ -56,13 +56,13 @@ type SeedSubstance struct {
 }
 
 type SeedClinicalDrug struct {
-	RxCUI         string            `yaml:"rxcui"`
-	CanonicalName string            `yaml:"canonical_name"`
-	DosageForm    string            `yaml:"dosage_form"`
-	Route         string            `yaml:"route"`
-	IsCombination bool              `yaml:"is_combination"`
-	Ingredients   []SeedIngredient  `yaml:"ingredients"`
-	Products      []SeedProduct     `yaml:"products"`
+	RxCUI         string           `yaml:"rxcui"`
+	CanonicalName string           `yaml:"canonical_name"`
+	DosageForm    string           `yaml:"dosage_form"`
+	Route         string           `yaml:"route"`
+	IsCombination bool             `yaml:"is_combination"`
+	Ingredients   []SeedIngredient `yaml:"ingredients"`
+	Products      []SeedProduct    `yaml:"products"`
 }
 
 type SeedIngredient struct {
@@ -99,16 +99,16 @@ type DDIRuleFile struct {
 }
 
 type SeedDDIRule struct {
-	RuleID            string           `yaml:"rule_id"`
-	RuleKind          string           `yaml:"rule_kind"`
-	Severity          string           `yaml:"severity"`
-	EvidenceLevel     string           `yaml:"evidence_level"`
-	MechanismCategory string           `yaml:"mechanism_category"`
-	Directionality    string           `yaml:"directionality"`
-	MatchSpec         map[string]any   `yaml:"match_spec"`
-	ClinicalEffects   string           `yaml:"clinical_effects"`
-	Management        string           `yaml:"management"`
-	Citations         []map[string]any `yaml:"citations"`
+	RuleID            string           `yaml:"rule_id" json:"rule_id"`
+	RuleKind          string           `yaml:"rule_kind" json:"rule_kind"`
+	Severity          string           `yaml:"severity" json:"severity"`
+	EvidenceLevel     string           `yaml:"evidence_level" json:"evidence_level"`
+	MechanismCategory string           `yaml:"mechanism_category" json:"mechanism_category"`
+	Directionality    string           `yaml:"directionality" json:"directionality"`
+	MatchSpec         map[string]any   `yaml:"match_spec" json:"match_spec"`
+	ClinicalEffects   string           `yaml:"clinical_effects" json:"clinical_effects"`
+	Management        string           `yaml:"management" json:"management"`
+	Citations         []map[string]any `yaml:"citations" json:"citations,omitempty"`
 }
 
 type DosingRuleFile struct {
@@ -117,14 +117,15 @@ type DosingRuleFile struct {
 }
 
 type SeedDosingRule struct {
-	RuleID          string           `yaml:"rule_id"`
-	SubstanceUNII   string           `yaml:"substance_unii"`
-	Population      string           `yaml:"population"`
-	IndicationCode  string           `yaml:"indication_code"`
-	IndicationLabel string           `yaml:"indication_label"`
-	Route           string           `yaml:"route"`
-	RuleSpec        map[string]any   `yaml:"rule_spec"`
-	Citations       []map[string]any `yaml:"citations"`
+	RuleID          string           `yaml:"rule_id" json:"rule_id"`
+	SubstanceUNII   string           `yaml:"substance_unii" json:"substance_unii,omitempty"`
+	SubstanceName   string           `yaml:"substance_name" json:"substance_name,omitempty"`
+	Population      string           `yaml:"population" json:"population"`
+	IndicationCode  string           `yaml:"indication_code" json:"indication_code,omitempty"`
+	IndicationLabel string           `yaml:"indication_label" json:"indication_label"`
+	Route           string           `yaml:"route" json:"route"`
+	RuleSpec        map[string]any   `yaml:"rule_spec" json:"rule_spec"`
+	Citations       []map[string]any `yaml:"citations" json:"citations,omitempty"`
 }
 
 type AllergyRuleFile struct {
@@ -133,13 +134,13 @@ type AllergyRuleFile struct {
 }
 
 type SeedAllergyRule struct {
-	RuleID            string           `yaml:"rule_id"`
-	AllergenGroupCode string           `yaml:"allergen_group_code"`
-	TargetGroupCode   string           `yaml:"target_group_code"`
-	Mechanism         string           `yaml:"mechanism"`
-	RiskLevel         string           `yaml:"risk_level"`
-	Guidance          string           `yaml:"guidance"`
-	Citations         []map[string]any `yaml:"citations"`
+	RuleID            string           `yaml:"rule_id" json:"rule_id"`
+	AllergenGroupCode string           `yaml:"allergen_group_code" json:"allergen_group_code"`
+	TargetGroupCode   string           `yaml:"target_group_code" json:"target_group_code"`
+	Mechanism         string           `yaml:"mechanism" json:"mechanism"`
+	RiskLevel         string           `yaml:"risk_level" json:"risk_level"`
+	Guidance          string           `yaml:"guidance" json:"guidance"`
+	Citations         []map[string]any `yaml:"citations" json:"citations,omitempty"`
 }
 
 type PGxRuleFile struct {
@@ -148,15 +149,31 @@ type PGxRuleFile struct {
 }
 
 type SeedPGxRule struct {
-	RuleID         string           `yaml:"rule_id"`
-	Gene           string           `yaml:"gene"`
-	Phenotype      string           `yaml:"phenotype"`
-	SubstanceUNII  string           `yaml:"substance_unii"`
-	SubstanceName  string           `yaml:"substance_name"`
-	CPICLevel      string           `yaml:"cpic_level"`
-	Implications   string           `yaml:"implications"`
-	Recommendation string           `yaml:"recommendation"`
-	Citations      []map[string]any `yaml:"citations"`
+	RuleID         string           `yaml:"rule_id" json:"rule_id"`
+	Gene           string           `yaml:"gene" json:"gene"`
+	Phenotype      string           `yaml:"phenotype" json:"phenotype"`
+	SubstanceUNII  string           `yaml:"substance_unii" json:"substance_unii,omitempty"`
+	SubstanceName  string           `yaml:"substance_name" json:"substance_name,omitempty"`
+	CPICLevel      string           `yaml:"cpic_level" json:"cpic_level"`
+	Implications   string           `yaml:"implications" json:"implications"`
+	Recommendation string           `yaml:"recommendation" json:"recommendation"`
+	Citations      []map[string]any `yaml:"citations" json:"citations,omitempty"`
+}
+
+type DuplicationRuleFile struct {
+	SchemaVersion string                `yaml:"schema_version"`
+	Rules         []SeedDuplicationRule `yaml:"rules"`
+}
+
+type SeedDuplicationRule struct {
+	RuleID            string           `yaml:"rule_id" json:"rule_id"`
+	ClassLabel        string           `yaml:"class_label" json:"class_label"`
+	Severity          string           `yaml:"severity" json:"severity"`
+	MaxAllowed        int16            `yaml:"max_allowed" json:"max_allowed,omitempty"`
+	MatchSpec         map[string]any   `yaml:"match_spec" json:"match_spec"`
+	ClinicalRationale string           `yaml:"clinical_rationale" json:"clinical_rationale"`
+	Management        string           `yaml:"management" json:"management"`
+	Citations         []map[string]any `yaml:"citations" json:"citations,omitempty"`
 }
 
 type CanadaDPDFile struct {
@@ -178,18 +195,21 @@ type SeedCanadaProduct struct {
 }
 
 type SeedOptions struct {
-	SeedPath         string
-	RulesDir         string
-	DDIRulesPath     string
-	DosingRulesPath  string
-	AllergyRulesPath string
-	PGxRulesPath     string
-	CPICTablePath    string
-	ExtraRuleLoaders []RulePackLoader
-	CanadaDPDPath    string
-	VersionID        string
-	Verify           bool
-	Publish          bool
+	SeedPath             string
+	RulesDir             string
+	ExtraRulesDirs       []string
+	RuleBundlePaths      []string
+	DDIRulesPath         string
+	DosingRulesPath      string
+	AllergyRulesPath     string
+	PGxRulesPath         string
+	DuplicationRulesPath string
+	CPICTablePath        string
+	ExtraRuleLoaders     []RulePackLoader
+	CanadaDPDPath        string
+	VersionID            string
+	Verify               bool
+	Publish              bool
 }
 
 type SeedSummary struct {
@@ -201,6 +221,7 @@ type SeedSummary struct {
 	DosingRulesCount      int
 	AllergyRuleCount      int
 	PGxRulesCount         int
+	DuplicationRulesCount int
 	RulesSkippedUnmatched int
 	VerifiedChecks        int
 	Published             bool
@@ -246,6 +267,7 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 	state.summary.DosingRulesCount = ruleCounts.dosingCount
 	state.summary.AllergyRuleCount = ruleCounts.allergyCount
 	state.summary.PGxRulesCount = ruleCounts.pgxCount
+	state.summary.DuplicationRulesCount = ruleCounts.duplicationCount
 	state.summary.RulesSkippedUnmatched = ruleCounts.skippedUnmatched
 
 	manifestBytes, err := json.Marshal(map[string]any{
@@ -257,6 +279,7 @@ func RunSeed(ctx context.Context, pool *pgxpool.Pool, opts SeedOptions) (*SeedSu
 		"dosing_rules":            state.summary.DosingRulesCount,
 		"allergy_rules":           state.summary.AllergyRuleCount,
 		"pgx_rules":               state.summary.PGxRulesCount,
+		"duplication_rules":       state.summary.DuplicationRulesCount,
 		"rules_skipped_unmatched": state.summary.RulesSkippedUnmatched,
 		"loaded_at_utc":           time.Now().UTC().Format(time.RFC3339),
 	})
@@ -693,27 +716,40 @@ type stagedRuleCounts struct {
 	dosingCount      int
 	allergyCount     int
 	pgxCount         int
+	duplicationCount int
 	skippedUnmatched int
 	bulkCoveredSubs  int
 }
 
-// stageClinicalRulesIntoTx loads all configured RulePackLoaders (YAML packs, optional CPIC CSV/TSV,
-// and pluggable external/commercial loaders), inserts matching rules into the staging transaction,
-// and upgrades newly covered bulk substances from catalog_only to partial coverage.
+// stageClinicalRulesIntoTx loads all configured RulePackLoaders (base YAML packs, layered extra
+// rule directories, optional CPIC CSV/TSV, runtime JSON/YAML RuleBundles, and Go commercial loaders),
+// inserts matching rules into the staging transaction, and upgrades newly covered bulk substances
+// from catalog_only to partial coverage.
 func stageClinicalRulesIntoTx(ctx context.Context, q *sqlcgen.Queries, state *curatedSeedState, opts SeedOptions) (stagedRuleCounts, error) {
 	var counts stagedRuleCounts
 
 	loaders := []RulePackLoader{
 		YAMLRulePackLoader{
-			RulesDir:         opts.RulesDir,
-			DDIRulesPath:     opts.DDIRulesPath,
-			DosingRulesPath:  opts.DosingRulesPath,
-			AllergyRulesPath: opts.AllergyRulesPath,
-			PGxRulesPath:     opts.PGxRulesPath,
+			RulesDir:             opts.RulesDir,
+			DDIRulesPath:         opts.DDIRulesPath,
+			DosingRulesPath:      opts.DosingRulesPath,
+			AllergyRulesPath:     opts.AllergyRulesPath,
+			PGxRulesPath:         opts.PGxRulesPath,
+			DuplicationRulesPath: opts.DuplicationRulesPath,
 		},
+	}
+	for _, extraDir := range opts.ExtraRulesDirs {
+		if clean := strings.TrimSpace(extraDir); clean != "" {
+			loaders = append(loaders, YAMLRulePackLoader{RulesDir: clean})
+		}
 	}
 	if strings.TrimSpace(opts.CPICTablePath) != "" {
 		loaders = append(loaders, CPICTableRuleLoader{Path: opts.CPICTablePath})
+	}
+	for _, bundlePath := range opts.RuleBundlePaths {
+		if clean := strings.TrimSpace(bundlePath); clean != "" {
+			loaders = append(loaders, BundleFileRuleLoader{Path: clean})
+		}
 	}
 	loaders = append(loaders, opts.ExtraRuleLoaders...)
 
@@ -766,9 +802,9 @@ func stageClinicalRulesIntoTx(ctx context.Context, q *sqlcgen.Queries, state *cu
 		counts.ddiCount++
 	}
 
-	// 2. Insert dosing rules (bind to any matching curated or bulk substance in the staged snapshot).
+	// 2. Insert dosing rules (bind to any matching curated or bulk substance by UNII or normalized INN).
 	for _, r := range bundle.DosingRules {
-		sid, ok := resolveRuleSubstance(r.SubstanceUNII, "")
+		sid, ok := resolveRuleSubstance(r.SubstanceUNII, r.SubstanceName)
 		if !ok {
 			counts.skippedUnmatched++
 			continue
@@ -849,6 +885,36 @@ func stageClinicalRulesIntoTx(ctx context.Context, q *sqlcgen.Queries, state *cu
 		if _, isCurated := state.curatedSubIDs[sid]; !isCurated {
 			newlyCoveredBulkSet[sid] = struct{}{}
 		}
+	}
+
+	// 5. Insert therapeutic duplication rules (matched dynamically by ATC/UNII/INN; does not upgrade catalog_only).
+	for _, r := range bundle.DuplicationRules {
+		matchJSON, err := json.Marshal(r.MatchSpec)
+		if err != nil {
+			return counts, fmt.Errorf("marshal duplication match_spec %s: %w", r.RuleID, err)
+		}
+		citJSON, err := json.Marshal(r.Citations)
+		if err != nil {
+			return counts, fmt.Errorf("marshal duplication citations %s: %w", r.RuleID, err)
+		}
+		maxAllowed := r.MaxAllowed
+		if maxAllowed < 1 {
+			maxAllowed = 1
+		}
+		if err := q.InsertDuplicationRule(ctx, sqlcgen.InsertDuplicationRuleParams{
+			RuleID:            r.RuleID,
+			DatasetVersionID:  state.versionID,
+			ClassLabel:        strings.TrimSpace(r.ClassLabel),
+			Severity:          r.Severity,
+			MaxAllowed:        maxAllowed,
+			MatchSpec:         matchJSON,
+			ClinicalRationale: strings.TrimSpace(r.ClinicalRationale),
+			Management:        strings.TrimSpace(r.Management),
+			Citations:         citJSON,
+		}); err != nil {
+			return counts, fmt.Errorf("insert duplication rule %s: %w", r.RuleID, err)
+		}
+		counts.duplicationCount++
 	}
 
 	if len(newlyCoveredBulkSet) > 0 {

@@ -80,6 +80,18 @@ type DosingRule struct {
 	Citations        []byte      `json:"citations"`
 }
 
+type DuplicationRule struct {
+	RuleID            string `json:"rule_id"`
+	DatasetVersionID  string `json:"dataset_version_id"`
+	ClassLabel        string `json:"class_label"`
+	Severity          string `json:"severity"`
+	MaxAllowed        int16  `json:"max_allowed"`
+	MatchSpec         []byte `json:"match_spec"`
+	ClinicalRationale string `json:"clinical_rationale"`
+	Management        string `json:"management"`
+	Citations         []byte `json:"citations"`
+}
+
 type ExternalCode struct {
 	DatasetVersionID string    `json:"dataset_version_id"`
 	CodeSystem       string    `json:"code_system"`

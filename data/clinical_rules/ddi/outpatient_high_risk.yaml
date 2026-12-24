@@ -1,0 +1,133 @@
+schema_version: "1.0"
+rules:
+  - rule_id: "DDI-CNS-OPIOID-BENZODIAZEPINE"
+    rule_kind: "class_pair"
+    severity: "contraindicated"
+    evidence_level: "established"
+    mechanism_category: "PD_RESPIRATORY_DEPRESSION"
+    directionality: "symmetric"
+    match_spec:
+      precipitant:
+        label: "Opioid Analgesics"
+        type: "class_atc_prefix"
+        values: ["N02A"]
+      object:
+        label: "Benzodiazepines"
+        type: "class_atc_prefix"
+        values: ["N05BA", "N05CD"]
+    clinical_effects: >
+      FDA Boxed Warning: Concomitant use of opioids and benzodiazepines produces profound sedation,
+      respiratory depression, coma, and fatal overdose.
+    management: >
+      Reserve concomitant prescribing only when alternative treatment options are inadequate; limit
+      dosages and durations to the minimum required and co-prescribe naloxone.
+    citations:
+      - source: "FDA Drug Safety Communication"
+        title: "FDA warns about serious risks and death when combining opioid pain or cough medicines with benzodiazepines"
+        url: "https://www.fda.gov/drugs/drug-safety-and-availability/"
+
+  - rule_id: "DDI-BLEED-ANTICOAGULANT-NSAID"
+    rule_kind: "class_pair"
+    severity: "major"
+    evidence_level: "established"
+    mechanism_category: "PD_BLEEDING_RISK"
+    directionality: "symmetric"
+    match_spec:
+      precipitant:
+        label: "Systemic NSAIDs"
+        type: "class_atc_prefix"
+        values: ["M01A"]
+        exclude_routes: ["TOPICAL", "OPHTHALMIC", "OTIC"]
+      object:
+        label: "Oral Anticoagulants"
+        type: "class_atc_prefix"
+        values: ["B01AA", "B01AE", "B01AF"]
+    clinical_effects: >
+      Systemic NSAIDs impair platelet aggregation and damage gastric mucosa, multiplying upper
+      gastrointestinal and major bleeding risk when combined with oral anticoagulants.
+    management: >
+      Avoid concurrent systemic NSAIDs with oral anticoagulants; prefer acetaminophen or topical
+      therapy, and add gastroprotection (PPI) if short-term systemic NSAID use is unavoidable.
+    citations:
+      - source: "Ann Intern Med"
+        title: "Bleeding risk with concurrent oral anticoagulants and NSAIDs"
+        pmid: "24733192"
+
+  - rule_id: "DDI-PGP-CLARITHROMYCIN-DIGOXIN"
+    rule_kind: "pair"
+    severity: "major"
+    evidence_level: "established"
+    mechanism_category: "PK_PGP_INHIBITION"
+    directionality: "directed"
+    match_spec:
+      precipitant:
+        type: "substance_unii"
+        values: ["H1250JIK0A"] # Clarithromycin
+        routes: ["ORAL", "INTRAVENOUS"]
+      object:
+        type: "substance_unii"
+        values: ["73K4184T59"] # Digoxin
+        routes: ["ORAL", "INTRAVENOUS"]
+    clinical_effects: >
+      Clarithromycin strongly inhibits P-glycoprotein efflux and alters gut flora, doubling or
+      tripling serum digoxin concentrations and risking fatal arrhythmias.
+    management: >
+      Select an alternative non-macrolide antibiotic; if unavoidable, reduce digoxin dose empirically
+      and monitor serum digoxin levels and ECG closely.
+    citations:
+      - source: "CMAJ"
+        title: "Macrolide antibiotics and digoxin toxicity: population-based study"
+        pmid: "12615700"
+
+  - rule_id: "DDI-RENAL-LITHIUM-NSAID"
+    rule_kind: "class_pair"
+    severity: "major"
+    evidence_level: "established"
+    mechanism_category: "PK_RENAL_CLEARANCE_REDUCTION"
+    directionality: "directed"
+    match_spec:
+      precipitant:
+        label: "Systemic NSAIDs"
+        type: "class_atc_prefix"
+        values: ["M01A"]
+        exclude_routes: ["TOPICAL", "OPHTHALMIC", "OTIC"]
+      object:
+        label: "Lithium"
+        type: "substance_unii"
+        values: ["9FN79X2M3F", "2BMD2GNA4V"] # Lithium / Lithium Carbonate
+    clinical_effects: >
+      Systemic NSAIDs decrease renal prostaglandin-mediated lithium clearance, elevating serum
+      lithium concentrations by 15-60% and precipitating neurotoxicity.
+    management: >
+      Avoid concurrent systemic NSAIDs; if required, check serum lithium within 4-5 days and adjust
+      lithium dose accordingly.
+    citations:
+      - source: "FDA DailyMed SPL"
+        title: "Lithium Carbonate Prescribing Information — NSAID Interactions"
+        url: "https://dailymed.nlm.nih.gov/"
+
+  - rule_id: "DDI-CYP3A4-PGP-CLARITHROMYCIN-DOAC"
+    rule_kind: "pair"
+    severity: "major"
+    evidence_level: "established"
+    mechanism_category: "PK_CYP3A4_PGP_INHIBITION"
+    directionality: "directed"
+    match_spec:
+      precipitant:
+        type: "substance_unii"
+        values: ["H1250JIK0A"] # Clarithromycin
+        routes: ["ORAL", "INTRAVENOUS"]
+      object:
+        type: "substance_unii"
+        values: ["3Z9Y7UWC1J", "9NDF7JZ4M3"] # Apixaban, Rivaroxaban
+        routes: ["ORAL"]
+    clinical_effects: >
+      Combined strong CYP3A4 and P-gp inhibition by clarithromycin significantly raises apixaban
+      and rivaroxaban exposure, increasing risk of major hemorrhage.
+    management: >
+      Choose an antibiotic without combined CYP3A4/P-gp inhibition (e.g., azithromycin or beta-lactam);
+      if unavoidable, follow label dose-reduction guidance and monitor for bleeding.
+    citations:
+      - source: "JAMA Intern Med"
+        title: "Risk of Hemorrhage With Concurrent Clarithromycin and Direct Oral Anticoagulants"
+        pmid: "32511684"
