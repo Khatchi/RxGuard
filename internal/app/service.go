@@ -19,9 +19,9 @@ import (
 )
 
 var (
-	ErrNotFound         = errors.New("resource not found")
-	ErrNoActiveDataset  = errors.New("no active dataset version published")
-	ErrInvalidInput     = errors.New("invalid input")
+	ErrNotFound        = errors.New("resource not found")
+	ErrNoActiveDataset = errors.New("no active dataset version published")
+	ErrInvalidInput    = errors.New("invalid input")
 )
 
 const ClinicalDisclaimer = "Informational clinical decision support only; verify against current prescribing information and licensed clinical judgment."
@@ -48,10 +48,10 @@ func NewService(pool *pgxpool.Pool, cache Cache) *Service {
 }
 
 type DatasetInfo struct {
-	VersionID   string                  `json:"version_id"`
-	Status      string                  `json:"status"`
-	PublishedAt *time.Time              `json:"published_at,omitempty"`
-	Manifest    json.RawMessage         `json:"manifest"`
+	VersionID   string                     `json:"version_id"`
+	Status      string                     `json:"status"`
+	PublishedAt *time.Time                 `json:"published_at,omitempty"`
+	Manifest    json.RawMessage            `json:"manifest"`
 	Sources     []sqlcgen.ProvenanceSource `json:"sources"`
 }
 
@@ -76,6 +76,41 @@ func (s *Service) GetActiveDataset(ctx context.Context) (*DatasetInfo, error) {
 	}, nil
 }
 
+// DatasetMetricsSnapshot summarizes active snapshot age and entity counts for Prometheus observability.
+type DatasetMetricsSnapshot struct {
+	VersionID                  string
+	PublishedAt                *time.Time
+	AgeSeconds                 float64
+	DrugsTotal                 int64
+	ProductsTotal              int64
+	ScreenedSubstancesTotal    int64
+	CatalogOnlySubstancesTotal int64
+}
+
+// GetDatasetMetrics fetches live catalog size and freshness statistics for the active dataset version.
+func (s *Service) GetDatasetMetrics(ctx context.Context) (*DatasetMetricsSnapshot, error) {
+	row, err := s.q.GetActiveDatasetMetrics(ctx)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNoActiveDataset
+		}
+		return nil, fmt.Errorf("get active dataset metrics: %w", err)
+	}
+	var age float64
+	if row.PublishedAt != nil {
+		age = time.Since(*row.PublishedAt).Seconds()
+	}
+	return &DatasetMetricsSnapshot{
+		VersionID:                  row.VersionID,
+		PublishedAt:                row.PublishedAt,
+		AgeSeconds:                 age,
+		DrugsTotal:                 row.DrugsTotal,
+		ProductsTotal:              row.ProductsTotal,
+		ScreenedSubstancesTotal:    row.ScreenedSubstancesTotal,
+		CatalogOnlySubstancesTotal: row.CatalogOnlySubstancesTotal,
+	}, nil
+}
+
 func (s *Service) activeVersionID(ctx context.Context) (string, error) {
 	dv, err := s.q.GetActiveDatasetVersion(ctx)
 	if err != nil {
@@ -97,10 +132,10 @@ type SearchParams struct {
 }
 
 type SearchResult struct {
-	DatasetVersion string                        `json:"dataset_version"`
-	Limit          int32                         `json:"limit"`
-	Offset         int32                         `json:"offset"`
-	Count          int                           `json:"count"`
+	DatasetVersion string                           `json:"dataset_version"`
+	Limit          int32                            `json:"limit"`
+	Offset         int32                            `json:"offset"`
+	Count          int                              `json:"count"`
 	Items          []sqlcgen.SearchClinicalDrugsRow `json:"items"`
 }
 
@@ -563,10 +598,10 @@ type CodeInput struct {
 }
 
 type ResolvedCode struct {
-	System         string                             `json:"system"`
-	InputCode      string                             `json:"input_code"`
-	NormalizedCode string                             `json:"normalized_code"`
-	Matches        []sqlcgen.ResolveExternalCodeRow   `json:"matches"`
+	System         string                           `json:"system"`
+	InputCode      string                           `json:"input_code"`
+	NormalizedCode string                           `json:"normalized_code"`
+	Matches        []sqlcgen.ResolveExternalCodeRow `json:"matches"`
 }
 
 type ResolveResult struct {

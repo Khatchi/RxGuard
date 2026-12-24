@@ -14,12 +14,18 @@ import (
 
 // Metrics holds RxGuard's isolated Prometheus registry and application collectors.
 type Metrics struct {
-	registry            *prometheus.Registry
-	HTTPRequestsTotal   *prometheus.CounterVec
-	HTTPRequestDuration *prometheus.HistogramVec
-	CDSAlertsTotal      *prometheus.CounterVec
+	registry                          *prometheus.Registry
+	HTTPRequestsTotal                 *prometheus.CounterVec
+	HTTPRequestDuration               *prometheus.HistogramVec
+	CDSAlertsTotal                    *prometheus.CounterVec
+	DatasetAgeSeconds                 prometheus.Gauge
+	DatasetDrugsTotal                 prometheus.Gauge
+	DatasetProductsTotal              prometheus.Gauge
+	DatasetScreenedSubstancesTotal    prometheus.Gauge
+	DatasetCatalogOnlySubstancesTotal prometheus.Gauge
 }
 
+// NewMetrics builds a fresh isolated Prometheus registry with HTTP, CDS, and dataset freshness collectors.
 func NewMetrics() *Metrics {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(
@@ -42,21 +48,67 @@ func NewMetrics() *Metrics {
 			Name: "rxguard_cds_alerts_total",
 			Help: "Total Clinical Decision Support alerts emitted by engine and severity.",
 		}, []string{"engine", "severity"}),
+		DatasetAgeSeconds: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "rxguard_dataset_age_seconds",
+			Help: "Age in seconds since the active clinical dataset snapshot was published.",
+		}),
+		DatasetDrugsTotal: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "rxguard_dataset_drugs_total",
+			Help: "Total canonical clinical drugs in the active dataset snapshot.",
+		}),
+		DatasetProductsTotal: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "rxguard_dataset_products_total",
+			Help: "Total marketed regional products in the active dataset snapshot.",
+		}),
+		DatasetScreenedSubstancesTotal: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "rxguard_dataset_screened_substances_total",
+			Help: "Total substances with full or partial CDS rule coverage in the active dataset snapshot.",
+		}),
+		DatasetCatalogOnlySubstancesTotal: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "rxguard_dataset_catalog_only_substances_total",
+			Help: "Total catalog-only substances without curated CDS rules in the active dataset snapshot.",
+		}),
 	}
 
-	reg.MustRegister(m.HTTPRequestsTotal, m.HTTPRequestDuration, m.CDSAlertsTotal)
+	reg.MustRegister(
+		m.HTTPRequestsTotal,
+		m.HTTPRequestDuration,
+		m.CDSAlertsTotal,
+		m.DatasetAgeSeconds,
+		m.DatasetDrugsTotal,
+		m.DatasetProductsTotal,
+		m.DatasetScreenedSubstancesTotal,
+		m.DatasetCatalogOnlySubstancesTotal,
+	)
 	return m
 }
 
+// Handler returns an HTTP handler exposing the isolated Prometheus registry.
 func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{})
 }
 
+// RecordCDSAlert increments the CDS alert counter for the given engine and severity.
 func (m *Metrics) RecordCDSAlert(engine, severity string) {
 	if m == nil {
 		return
 	}
 	m.CDSAlertsTotal.WithLabelValues(engine, severity).Inc()
+}
+
+// RecordDatasetSnapshot updates dataset freshness and catalog coverage gauges for the active snapshot.
+func (m *Metrics) RecordDatasetSnapshot(ageSeconds float64, drugs, products, screenedSubs, catalogOnlySubs int64) {
+	if m == nil {
+		return
+	}
+	if ageSeconds < 0 {
+		ageSeconds = 0
+	}
+	m.DatasetAgeSeconds.Set(ageSeconds)
+	m.DatasetDrugsTotal.Set(float64(drugs))
+	m.DatasetProductsTotal.Set(float64(products))
+	m.DatasetScreenedSubstancesTotal.Set(float64(screenedSubs))
+	m.DatasetCatalogOnlySubstancesTotal.Set(float64(catalogOnlySubs))
 }
 
 // HTTPMiddleware records request counts and latency using chi route patterns to avoid UUID cardinality blowup.

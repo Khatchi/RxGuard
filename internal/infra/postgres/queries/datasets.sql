@@ -50,3 +50,15 @@ ORDER BY created_at DESC, version_id DESC;
 -- name: DeleteDatasetVersion :exec
 DELETE FROM dataset_versions
 WHERE version_id = $1 AND is_active = FALSE;
+
+-- name: GetActiveDatasetMetrics :one
+SELECT
+    dv.version_id,
+    dv.published_at,
+    (SELECT COUNT(*)::bigint FROM clinical_drugs cd WHERE cd.dataset_version_id = dv.version_id) AS drugs_total,
+    (SELECT COUNT(*)::bigint FROM products p WHERE p.dataset_version_id = dv.version_id) AS products_total,
+    (SELECT COUNT(*)::bigint FROM substances s WHERE s.dataset_version_id = dv.version_id AND s.cds_coverage IN ('full', 'partial')) AS screened_substances_total,
+    (SELECT COUNT(*)::bigint FROM substances s WHERE s.dataset_version_id = dv.version_id AND s.cds_coverage = 'catalog_only') AS catalog_only_substances_total
+FROM dataset_versions dv
+WHERE dv.is_active = TRUE
+LIMIT 1;

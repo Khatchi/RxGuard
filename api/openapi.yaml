@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: RxGuard — Drug Knowledge & Clinical Decision Support (CDS) API
-  version: 1.1.0
+  version: 2.0.0
   description: >
     Stateless, PHI-free Drug Knowledge and Clinical Decision Support (CDS) API built on
     ISO IDMP / RxNorm canonical modeling, UCUM standardized units, and transparent Clinical Rules-as-Code.

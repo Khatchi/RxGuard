@@ -3,6 +3,7 @@ import { check, sleep } from 'k6';
 import { Trend } from 'k6/metrics';
 
 const searchLatency = new Trend('rxguard_search_ms');
+const rxcuiLatency = new Trend('rxguard_rxcui_ms');
 const reviewLatency = new Trend('rxguard_regimen_review_ms');
 
 export const options = {
@@ -14,6 +15,7 @@ export const options = {
   thresholds: {
     http_req_failed: ['rate<0.01'],
     rxguard_search_ms: ['p(95)<50'],
+    rxguard_rxcui_ms: ['p(95)<50'],
     rxguard_regimen_review_ms: ['p(95)<100'],
   },
 };
@@ -45,9 +47,13 @@ const regimenPayload = JSON.stringify({
 });
 
 export default function () {
-  const sRes = http.get(`${BASE_URL}/v1/drugs/search?q=simvasttin`, { headers });
+  const sRes = http.get(`${BASE_URL}/v1/drugs/search?q=atorvastatin`, { headers });
   searchLatency.add(sRes.timings.duration);
   check(sRes, { 'search 200': (r) => r.status === 200 });
+
+  const rxRes = http.get(`${BASE_URL}/v1/drugs/rxcui/860975?include=ingredients,products`, { headers });
+  rxcuiLatency.add(rxRes.timings.duration);
+  check(rxRes, { 'rxcui 200': (r) => r.status === 200 });
 
   const rRes = http.post(`${BASE_URL}/v1/cds/regimen-review`, regimenPayload, { headers });
   reviewLatency.add(rRes.timings.duration);

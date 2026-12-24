@@ -249,7 +249,12 @@ func TestRxGuardEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected FHIR payload: %s", string(fhirBytes))
 	}
 
-	// 7. Prometheus /metrics exposes RxGuard HTTP + CDS counters
+	// 7. Prometheus /metrics exposes RxGuard HTTP, CDS, and dataset freshness gauges
+	dsSnap, err := svc.GetDatasetMetrics(ctx)
+	if err != nil {
+		t.Fatalf("GetDatasetMetrics failed: %v", err)
+	}
+	metrics.RecordDatasetSnapshot(dsSnap.AgeSeconds, dsSnap.DrugsTotal, dsSnap.ProductsTotal, dsSnap.ScreenedSubstancesTotal, dsSnap.CatalogOnlySubstancesTotal)
 	mResp, err := http.Get(srv.URL + "/metrics")
 	if err != nil {
 		t.Fatal(err)
@@ -257,7 +262,16 @@ func TestRxGuardEndToEnd(t *testing.T) {
 	mBody, _ := io.ReadAll(mResp.Body)
 	mResp.Body.Close()
 	mText := string(mBody)
-	for _, metricName := range []string{"rxguard_http_requests_total", "rxguard_http_request_duration_seconds", "rxguard_cds_alerts_total"} {
+	for _, metricName := range []string{
+		"rxguard_http_requests_total",
+		"rxguard_http_request_duration_seconds",
+		"rxguard_cds_alerts_total",
+		"rxguard_dataset_age_seconds",
+		"rxguard_dataset_drugs_total",
+		"rxguard_dataset_products_total",
+		"rxguard_dataset_screened_substances_total",
+		"rxguard_dataset_catalog_only_substances_total",
+	} {
 		if !strings.Contains(mText, metricName) {
 			t.Fatalf("expected Prometheus metric %q in /metrics output", metricName)
 		}

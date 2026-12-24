@@ -6,7 +6,7 @@ endif
 DATABASE_URL ?= postgres://rxguard:rxguard_dev@localhost:5439/rxguard?sslmode=disable
 REDIS_URL ?= redis://localhost:6380/0
 
-.PHONY: up down sqlc migrate seed ingest-us ingest-us-sample verify prune create-key run-api test test-clinical test-integration bench vet
+.PHONY: up down sqlc migrate seed ingest-us ingest-us-sample refresh-us verify prune create-key run-api test test-clinical test-integration bench vet
 
 up:
 	docker compose -f deployments/docker-compose.yml up -d
@@ -28,6 +28,8 @@ ingest-us-sample:
 
 ingest-us:
 	DATABASE_URL="$(DATABASE_URL)" go run ./cmd/etl ingest-us --download-ndc --verify --publish
+
+refresh-us: ingest-us prune
 
 verify:
 	DATABASE_URL="$(DATABASE_URL)" go run ./cmd/etl verify
