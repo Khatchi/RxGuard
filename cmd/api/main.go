@@ -90,6 +90,26 @@ func run() error {
 	promMetrics := observability.NewMetrics()
 	svc := app.NewService(pool, cache)
 	keyStore := httpapi.NewPostgresKeyStore(pool)
+
+	// Periodically refresh dataset freshness & catalog coverage Prometheus gauges.
+	refreshMetrics := func(pollCtx context.Context) {
+		qCtx, qCancel := context.WithTimeout(pollCtx, 5*time.Second)
+		defer qCancel()
+		snap, err := svc.GetDatasetMetrics(qCtx)
+		if err != nil {
+			logger.Debug("dataset metrics refresh skipped", "error", err)
+			return
+		}
+		promMetrics.RecordDatasetSnapshot(
+			snap.AgeSeconds,
+			snap.DrugsTotal,
+			snap.ProductsTotal,
+			snap.ScreenedSubstancesTotal,
+			snap.CatalogOnlySubstancesTotal,
+		)
+	}
+	refreshMetrics(ctx)
+
 	router := httpapi.NewRouter(svc, logger, httpapi.RouterOptions{
 		Readiness:     checkers,
 		KeyStore:      keyStore,
@@ -119,6 +139,19 @@ func run() error {
 
 	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	go func() {
+		ticker := time.NewTicker(60 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-sigCtx.Done():
+				return
+			case <-ticker.C:
+				refreshMetrics(sigCtx)
+			}
+		}
+	}()
 
 	select {
 	case err := <-errCh:

@@ -1,0 +1,66 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: rxguard-etl-refresh
+  labels:
+    app.kubernetes.io/name: rxguard
+    app.kubernetes.io/component: etl
+spec:
+  # Weekly Sunday 03:00 UTC dataset refresh: download -> stage -> 25-check gate -> atomic flip -> prune
+  schedule: "0 3 * * 0"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: rxguard
+            app.kubernetes.io/component: etl
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: rxguard-etl
+              image: ghcr.io/khatchi/rxguard:v2.0.0
+              imagePullPolicy: IfNotPresent
+              command:
+                - /app/rxguard-etl
+                - ingest-us
+                - --download-ndc
+                - --rules-dir
+                - /app/data/clinical_rules
+                - --seed-file
+                - /app/data/seed/clinical_seed.yaml
+                - --canada-file
+                - /app/data/seed/health_canada_dpd.yaml
+                - --rejects
+                - /tmp/etl_rejects.jsonl
+                - --verify
+                - --publish
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: rxguard-secrets
+                      key: database-url
+              resources:
+                requests:
+                  cpu: "500m"
+                  memory: "512Mi"
+                limits:
+                  cpu: "2"
+                  memory: "2Gi"
+              volumeMounts:
+                - name: tmp-work
+                  mountPath: /tmp
+          volumes:
+            - name: tmp-work
+              emptyDir:
+                sizeLimit: 2Gi

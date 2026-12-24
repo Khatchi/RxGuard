@@ -7,6 +7,7 @@ package sqlcgen
 
 import (
 	"context"
+	"time"
 )
 
 const activateDatasetVersion = `-- name: ActivateDatasetVersion :one
@@ -78,6 +79,42 @@ WHERE version_id = $1 AND is_active = FALSE
 func (q *Queries) DeleteDatasetVersion(ctx context.Context, versionID string) error {
 	_, err := q.db.Exec(ctx, deleteDatasetVersion, versionID)
 	return err
+}
+
+const getActiveDatasetMetrics = `-- name: GetActiveDatasetMetrics :one
+SELECT
+    dv.version_id,
+    dv.published_at,
+    (SELECT COUNT(*)::bigint FROM clinical_drugs cd WHERE cd.dataset_version_id = dv.version_id) AS drugs_total,
+    (SELECT COUNT(*)::bigint FROM products p WHERE p.dataset_version_id = dv.version_id) AS products_total,
+    (SELECT COUNT(*)::bigint FROM substances s WHERE s.dataset_version_id = dv.version_id AND s.cds_coverage IN ('full', 'partial')) AS screened_substances_total,
+    (SELECT COUNT(*)::bigint FROM substances s WHERE s.dataset_version_id = dv.version_id AND s.cds_coverage = 'catalog_only') AS catalog_only_substances_total
+FROM dataset_versions dv
+WHERE dv.is_active = TRUE
+LIMIT 1
+`
+
+type GetActiveDatasetMetricsRow struct {
+	VersionID                  string     `json:"version_id"`
+	PublishedAt                *time.Time `json:"published_at"`
+	DrugsTotal                 int64      `json:"drugs_total"`
+	ProductsTotal              int64      `json:"products_total"`
+	ScreenedSubstancesTotal    int64      `json:"screened_substances_total"`
+	CatalogOnlySubstancesTotal int64      `json:"catalog_only_substances_total"`
+}
+
+func (q *Queries) GetActiveDatasetMetrics(ctx context.Context) (GetActiveDatasetMetricsRow, error) {
+	row := q.db.QueryRow(ctx, getActiveDatasetMetrics)
+	var i GetActiveDatasetMetricsRow
+	err := row.Scan(
+		&i.VersionID,
+		&i.PublishedAt,
+		&i.DrugsTotal,
+		&i.ProductsTotal,
+		&i.ScreenedSubstancesTotal,
+		&i.CatalogOnlySubstancesTotal,
+	)
+	return i, err
 }
 
 const getActiveDatasetVersion = `-- name: GetActiveDatasetVersion :one
