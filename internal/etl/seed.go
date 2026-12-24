@@ -169,7 +169,7 @@ type SeedDuplicationRule struct {
 	RuleID            string           `yaml:"rule_id" json:"rule_id"`
 	ClassLabel        string           `yaml:"class_label" json:"class_label"`
 	Severity          string           `yaml:"severity" json:"severity"`
-	MaxAllowed        int              `yaml:"max_allowed" json:"max_allowed,omitempty"`
+	MaxAllowed        int16            `yaml:"max_allowed" json:"max_allowed,omitempty"`
 	MatchSpec         map[string]any   `yaml:"match_spec" json:"match_spec"`
 	ClinicalRationale string           `yaml:"clinical_rationale" json:"clinical_rationale"`
 	Management        string           `yaml:"management" json:"management"`
@@ -897,7 +897,7 @@ func stageClinicalRulesIntoTx(ctx context.Context, q *sqlcgen.Queries, state *cu
 		if err != nil {
 			return counts, fmt.Errorf("marshal duplication citations %s: %w", r.RuleID, err)
 		}
-		maxAllowed := int16(r.MaxAllowed)
+		maxAllowed := r.MaxAllowed
 		if maxAllowed < 1 {
 			maxAllowed = 1
 		}
