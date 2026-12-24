@@ -1,0 +1,12 @@
+RxGuard — Drug Knowledge & Clinical Decision Support (CDS) API
+Copyright 2026 Solomon Ngwu (Khatchi)
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Public Regulatory & Clinical Data Provenance:
+- US openFDA NDC & Drug Labels, FDA SRS UNII: U.S. Food and Drug Administration (Public Domain)
+- RxNorm (non-restricted public SABs): U.S. National Library of Medicine
+- Health Canada Drug Product Database (DPD): Open Government Licence - Canada
+- UK NHS Dictionary of Medicines and Devices (dm+d): Open Government Licence v3.0
+- European Medicines Agency (EMA) Medicines Data: EMA Reuse Policy
+- Clinical Pharmacogenetics Implementation Consortium (CPIC): CC0 1.0 Public Domain Dedication
