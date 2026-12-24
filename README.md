@@ -1,52 +1,106 @@
-# RxGuard — Drug Knowledge & Clinical Decision Support (CDS) API
+<div align="center">
+
+# RxGuard
+
+### Drug Knowledge & Clinical Decision Support (CDS) API
+
+Stateless, PHI-free Go API scaling from a fast local seed to **111k+ US & multi-region marketed drug products** with a pure-Go 5-engine Clinical Decision Support core.
+
+<br/>
 
 [![CI](https://github.com/Khatchi/RxGuard/actions/workflows/ci.yml/badge.svg)](https://github.com/Khatchi/RxGuard/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Khatchi/RxGuard?color=2ea44f)](https://github.com/Khatchi/RxGuard/releases/latest)
 [![Go Version](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-> **Medical & Informational Disclaimer**: RxGuard is a software engineering portfolio and reference Clinical Decision Support (CDS) project. It is **not** medical advice, is **not** intended for direct patient care, and is **not** an FDA-cleared medical device. Always verify clinical decisions against current official prescribing information and licensed clinical judgment.
+<br/>
 
-## Why RxGuard?
+[Capabilities](#core-capabilities) &nbsp;·&nbsp;
+[Architecture](#architecture) &nbsp;·&nbsp;
+[API Surface](#api-surface) &nbsp;·&nbsp;
+[Benchmarks](#measured-scale-benchmarks-v200) &nbsp;·&nbsp;
+[Quick Start](#quick-start) &nbsp;·&nbsp;
+[ADRs](#architecture-decision-records) &nbsp;·&nbsp;
+[License](#license)
 
-**RxGuard** is a stateless, PHI-free **Drug Knowledge & Clinical Decision Support (CDS) API** written in modern idiomatic **Go**, backed by **PostgreSQL 16** (declarative SQL, zero PL/pgSQL) and **Redis 7**. It bridges senior backend systems design with real clinical pharmacy rigor—scaling from a fast local seed to the **entire 139,051-record US FDA NDC database** (`24,285` canonical clinical drugs, `111,166` marketed products, `211,218` normalized 11-digit NDC packages) plus multi-region **Canada (`DIN`)**, **UK (`NHS dm+d` / `SNOMED_CT`)**, and **EU (`EMA`)** catalogs:
+</div>
 
-- **ISO IDMP / RxNorm Layered Domain Model**: Correctly models M:N combination drugs (e.g., Amoxicillin 875 mg / Clavulanate 125 mg), salt-vs-base Basis of Strength (e.g., Amlodipine besylate → Amlodipine base), `NUMERIC(14, 6)`-safe UCUM units, and modern FDA PLLR monographs (replacing deprecated pregnancy letter categories).
-- **Pure-Go Deterministic 5-Engine CDS Core** (`shopspring/decimal`, zero I/O, in-memory per-version rule cache, `go test -race`):
-  1. **Clinical Metrics**: Devine IBW, Adjusted Body Weight (40% factor when ABW > 120% IBW), Mosteller BSA, Cockcroft-Gault CrCl (auto-selecting ABW/IBW/AdjBW with formula transparency), and CKD-EPI 2021 race-free eGFR.
-  2. **Drug-Drug Interactions (DDI)**: Directional `precipitant`/`object` CYP450 pairs, ONC High-Priority DDIs, additive QTc prolongation, class-level rules, route exclusions (oral ibuprofen triggers "Triple Whammy" & vancomycin AKI; topical diclofenac does not), and multi-drug group patterns.
-  3. **Renal, Weight & Geriatric Dosing**: eGFR vs. CrCl tier evaluation, weight-based mg/kg ranges, hard single/daily ceiling guardrails, and AGS Beers Criteria 2023 geriatric precautions.
-  4. **Beta-Lactam R1 Side-Chain Allergy Engine**: Exact active-moiety matching (catches combination products), complete 2022 R1 side-chain cross-reactivity matrix (including ceftazidime↔aztreonam shared R1; `negligible` returned as explicit `severity: "info"` reassurance without raising `highest_severity`, client-filterable via `min_risk_level`), and mandatory escalation for severe delayed non-IgE reactions (`SJS/TEN`, `DRESS`, `SCAR`).
-  5. **CPIC Level A/B Pharmacogenomics (PGx)**: Open CPIC CSV/TSV importer + expanded Level A rules (`CYP2C19`, `SLCO1B1`, `CYP2C9`, `CYP2D6`, `HLA-B`) with shorthand phenotype normalization (`PM`/`IM`/`UM`/`PF`/`DF`).
-- **Clinical Safety & Auditability**: Strictly PHI-free logging, non-silent `unmapped_inputs`, explicit **`unscreened_medications` + `coverage_summary`** (so `catalog_only` bulk drugs never masquerade as clinically verified safe), `highest_severity: "none"` on clean regimens, primary PubMed/DailyMed/CPIC citations, immutable `dataset_versions` snapshots, a pluggable **`RulePackLoader`** interface for commercial vendor packs (FDB / Medi-Span / DrugBank), and a **25-check ETL Clinical Verification Gate** blocking atomic promotion on any safety regression.
-- **Global Bulk ETL & Interoperability**: O(1) streaming extractors (`pgx.CopyFrom` + JSONL reject quarantine + atomic leaf-to-root snapshot pruning) for **openFDA NDC & Drug Labels**, **FDA SRS UNII**, public non-restricted **RxNorm RRF**, **Health Canada DPD**, **UK NHS dm+d XML**, and **EU EMA**, plus read-only **HL7 FHIR R4 `MedicationKnowledge`** (`application/fhir+json`, `ETag`/`304`, `OperationOutcome`).
+<br/>
+
+> [!CAUTION]
+> **Medical & Informational Disclaimer** — RxGuard is an open-source software engineering and reference Clinical Decision Support (CDS) project. It is **not** medical advice, is **not** intended for direct patient care, and is **not** an FDA-cleared medical device. Always verify clinical decisions against official prescribing information and licensed clinical judgment.
+
+<br/>
+
+## Core Capabilities
+
+**RxGuard** pairs idiomatic **Go**, **PostgreSQL 16** (declarative SQL, zero PL/pgSQL), and **Redis 7** with clinical pharmacy rigor—covering US FDA, Health Canada, UK NHS, and EU EMA drug catalogs behind a deterministic, auditable API.
+
+### 1. Canonical Multi-Region Drug Catalog
+
+- **ISO IDMP / RxNorm Layered Model** — Accurately represents M:N combination products (e.g., Amoxicillin 875 mg / Clavulanate 125 mg), salt-vs-base Basis of Strength (Amlodipine besylate → base), `NUMERIC(14, 6)`-safe UCUM strengths, and modern FDA PLLR monographs.
+
+- **Full-Scale Bulk ETL** — O(1)-memory streaming extractors (`pgx.CopyFrom`, JSONL reject quarantine, atomic leaf-to-root snapshot pruning) tested on the full **139,051-record US FDA NDC archive** (`24,285` clinical drugs, `111,166` products, `211,218` normalized 11-digit NDCs).
+
+- **Cross-Border Reconciliation** — Unifies US (`openFDA NDC`, `FDA UNII`, `openFDA Labels`, public `RxNorm RRF`), Canada (`Health Canada DPD / DIN`), UK (`NHS dm+d / SNOMED_CT`), and EU (`EMA`) onto shared canonical concepts.
+
+<br/>
+
+### 2. Pure-Go 5-Engine Clinical Decision Support
+
+All five engines are deterministic, zero-I/O, exact-decimal (`shopspring/decimal`), race-tested (`go test -race`), and backed by an in-memory per-version rule cache:
+
+| Engine | Clinical Capabilities |
+| :--- | :--- |
+| **Clinical Metrics** | Devine IBW, Adjusted Body Weight (40% factor when ABW > 120% IBW), Mosteller BSA, Cockcroft-Gault CrCl (auto-selecting ABW/IBW/AdjBW with formula output), and race-free CKD-EPI 2021 eGFR |
+| **Drug-Drug Interactions (DDI)** | Directional `precipitant`/`object` CYP450 pairs, ONC High-Priority DDIs, additive QTc prolongation, class-level rules, route exclusions (oral vs. topical NSAIDs), and multi-drug patterns ("Triple Whammy") |
+| **Renal, Weight & Geriatric Dosing** | eGFR vs. CrCl renal tier evaluation, weight-based mg/kg ranges, hard single/daily dose ceilings, and AGS Beers Criteria 2023 geriatric precautions |
+| **Beta-Lactam R1 Allergy** | Exact active-moiety matching (catches combinations), 2022 R1 side-chain cross-reactivity matrix (`negligible` returned as filterable `severity: "info"`), and mandatory escalation for SCAR (`SJS/TEN`, `DRESS`) |
+| **CPIC Pharmacogenomics (PGx)** | Open CPIC Level A/B CSV/TSV importer + expanded rules (`CYP2C19`, `SLCO1B1`, `CYP2C9`, `CYP2D6`, `HLA-B`) with shorthand phenotype normalization (`PM`/`IM`/`UM`/`PF`/`DF`) |
+
+<br/>
+
+### 3. Clinical Safety, Coverage Transparency & Auditability
+
+- **Stateless & PHI-Free** — Accepts de-identified clinical inputs only; structured JSON logs never record request or response bodies.
+
+- **No Silent False Negatives** — Unknown codes are flagged in `unmapped_inputs`, and unscreened bulk substances (`cds_coverage: "catalog_only"`) are surfaced in `unscreened_medications` + `coverage_summary` with `incomplete_evaluation: true`.
+
+- **Auditable Rules & Pluggable Packs** — Every alert cites primary evidence (PubMed, DailyMed, CPIC) and an immutable `X-Dataset-Version` snapshot. A pluggable `RulePackLoader` supports custom or licensed commercial rule packs without changing the CDS engines.
+
+- **25-Check Clinical Verification Gate** — Automated pharmacist golden safety assertions run inside the staging transaction and block atomic snapshot publication on any regression.
+
+<br/>
 
 ---
 
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TD
     Client["API Client / EHR / CLI"] --> MW
 
     subgraph API["Go HTTP Service (cmd/api)"]
-        MW["Middleware Chain:\nOTel Trace -> Metrics -> Recovery -> PHI-Safe Log\n-> SHA-256 Auth -> Atomic Redis Lua RateLimit"]
-        REST["REST v1 (OpenAPI 3.1)\n/v1/drugs/{search,rxcui,id,products}\n/v1/substances, /v1/codes/resolve, /v1/datasets/current"]
-        CDS["Stateless CDS Endpoints\n/v1/cds/regimen-review\n/v1/cds/{metrics,interactions,dosing,allergies,pgx}"]
-        FHIR["HL7 FHIR R4 Adapter\n/fhir/r4/MedicationKnowledge/{id}"]
-        DOCS["Public Ops & Docs\n/healthz, /readyz, /metrics, /docs, /openapi.yaml"]
-        CACHE["In-Memory Immutable Rule Cache\n(Keyed by dataset_version_id)"]
-        ENGINE["Pure-Go CDS Engines\n(Zero I/O, shopspring/decimal)"]
+        MW["Middleware: OTel Trace · Prometheus · Recovery · PHI-Safe Log · SHA-256 Auth · Redis Lua RateLimit"]
+        REST["REST v1 (OpenAPI 3.1)<br/>Drugs · Substances · Codes · Datasets"]
+        CDS["Stateless CDS Endpoints<br/>Regimen Review · Metrics · DDI · Dosing · Allergy · PGx"]
+        FHIR["HL7 FHIR R4<br/>MedicationKnowledge"]
+        DOCS["Public Ops & Docs<br/>/healthz · /readyz · /metrics · /docs"]
+        CACHE["In-Memory Immutable Rule Cache<br/>(Keyed by dataset_version_id)"]
+        ENGINE["Pure-Go 5-Engine CDS Core<br/>(Zero I/O · shopspring/decimal)"]
+
         MW --> REST
         MW --> CDS
         MW --> FHIR
+        MW --> DOCS
         CDS --> CACHE
         CDS --> ENGINE
     end
 
-    subgraph Data["Storage & Bulk ETL Layer"]
-        PG[("PostgreSQL 16\nDeclarative SQL + GIN search_document + JSONB")]
-        RD[("Redis 7\nAtomic Lua Rate Limit + Versioned Cache")]
-        ETL["Streaming Bulk ETL (cmd/etl)\nopenFDA + UNII + RxNorm + CA DPD + UK dm+d + EU EMA\n-> pgx.CopyFrom -> 25-Check Gate -> Atomic Flip"]
+    subgraph Data["Storage & Bulk ETL"]
+        PG[("PostgreSQL 16<br/>Declarative SQL · GIN search_document · JSONB")]
+        RD[("Redis 7<br/>Atomic Lua Rate Limit · Versioned Cache")]
+        ETL["Streaming Bulk ETL (cmd/etl)<br/>openFDA · UNII · RxNorm · CA DPD · UK dm+d · EU EMA<br/>pgx.CopyFrom → 25-Check Gate → Atomic Flip"]
     end
 
     REST --> PG
@@ -57,61 +111,85 @@ flowchart LR
     ETL --> PG
 ```
 
+<br/>
+
 ---
 
 ## API Surface
 
-| Auth | Method & Path | Description |
-| :--- | :--- | :--- |
-| Public | `GET /healthz`, `GET /readyz`, `GET /metrics` | Liveness, Postgres+Redis readiness, Prometheus HTTP/CDS/dataset freshness gauges |
-| Public | `GET /docs`, `GET /openapi.yaml` | Interactive Scalar OpenAPI 3.1 UI and raw spec |
-| API Key | `GET /v1/datasets/current` | Active snapshot version, reconciliation & coverage manifest, provenance licenses (`ETag`/`304`) |
-| API Key | `POST /v1/codes/resolve` | Batch resolve `RXNORM`, `NDC` (10→11-digit), `DIN`, `SNOMED_CT`, `UNII`, `ATC` |
-| API Key | `GET /v1/drugs/search?q=&atc=&country=&route=` | Single-table GIN `search_document` FTS + `pg_trgm` fuzzy search |
-| API Key | `GET /v1/drugs/rxcui/{rxcui}` | Stable clinical drug lookup by RxNorm SCD `RxCUI` across snapshot upgrades (`ETag`/`304`) |
-| API Key | `GET /v1/drugs/{id}?include=ingredients,products,monograph&country=&products_limit=` | Canonical drug, M:N ingredients with `cds_coverage`, capped products & opt-in SPL monographs |
-| API Key | `GET /v1/drugs/{id}/products?country=&limit=&offset=` | Paginated marketed products with batched `NDC`/`DIN`/`AMPP` packages |
-| API Key | `GET /v1/substances/{id}` | Moiety identity, `cds_coverage`, salt links, classes, PK/CYP450 & clinical flags |
-| API Key | `POST /v1/cds/metrics/calculate` | IBW, AdjBW, Mosteller BSA, Cockcroft-Gault CrCl, CKD-EPI 2021 |
-| API Key | `POST /v1/cds/interactions/check` | Pairwise, class, CYP450, QTc, route-aware & multi-drug DDI engine |
-| API Key | `POST /v1/cds/dosing/evaluate` | Renal tiers (eGFR/CrCl), weight targets, single/daily caps & AGS Beers flags |
-| API Key | `POST /v1/cds/allergies/check` | Exact moiety, complete R1 side-chain cross-reactivity & SCAR escalation |
-| API Key | `POST /v1/cds/pgx/check` | CPIC Level A/B gene-drug evaluator (`CYP2C19`, `SLCO1B1`, `CYP2C9`, `CYP2D6`, `HLA-B`) |
-| API Key | `POST /v1/cds/regimen-review` | **Flagship** unified 5-engine Medication Regimen Review with `coverage_summary` |
-| API Key | `GET /fhir/r4/MedicationKnowledge/{id}` | HL7 FHIR R4 read-only projection (`application/fhir+json`, `ETag`/`304`) |
+### Drug Catalog & Code Resolution
+
+| Method & Endpoint | Auth | Description |
+| :--- | :---: | :--- |
+| `GET /v1/datasets/current` | API Key | Active snapshot version, coverage manifest & provenance (`ETag`/`304`) |
+| `POST /v1/codes/resolve` | API Key | Batch resolve `RXNORM`, `NDC` (10→11-digit), `DIN`, `SNOMED_CT`, `UNII`, `ATC` |
+| `GET /v1/drugs/search` | API Key | GIN `search_document` FTS + `pg_trgm` fuzzy search (`q`, `atc`, `country`, `route`) |
+| `GET /v1/drugs/rxcui/{rxcui}` | API Key | Stable drug lookup by RxNorm SCD `RxCUI` across snapshots (`ETag`/`304`) |
+| `GET /v1/drugs/{id}` | API Key | Canonical drug, ingredients with `cds_coverage`, capped products & opt-in monographs |
+| `GET /v1/drugs/{id}/products` | API Key | Paginated marketed products with batched `NDC`/`DIN`/`AMPP` packages |
+| `GET /v1/substances/{id}` | API Key | Active moiety identity, `cds_coverage`, salt links, classes & PK/CYP450 flags |
+
+<br/>
+
+### Clinical Decision Support (CDS)
+
+| Method & Endpoint | Auth | Description |
+| :--- | :---: | :--- |
+| `POST /v1/cds/regimen-review` | API Key | **Flagship** unified 5-engine Medication Regimen Review with `coverage_summary` |
+| `POST /v1/cds/metrics/calculate` | API Key | IBW, AdjBW, Mosteller BSA, Cockcroft-Gault CrCl & CKD-EPI 2021 eGFR |
+| `POST /v1/cds/interactions/check` | API Key | Pairwise, class, CYP450, QTc, route-aware & multi-drug DDI evaluation |
+| `POST /v1/cds/dosing/evaluate` | API Key | Renal tiers (eGFR/CrCl), weight targets, single/daily ceilings & AGS Beers flags |
+| `POST /v1/cds/allergies/check` | API Key | Exact moiety, R1 side-chain cross-reactivity (`min_risk_level`) & SCAR escalation |
+| `POST /v1/cds/pgx/check` | API Key | CPIC Level A/B gene-drug evaluator (`CYP2C19`, `SLCO1B1`, `CYP2C9`, `CYP2D6`, `HLA-B`) |
+
+<br/>
+
+### Interoperability & Operations
+
+| Method & Endpoint | Auth | Description |
+| :--- | :---: | :--- |
+| `GET /fhir/r4/MedicationKnowledge/{id}` | API Key | HL7 FHIR R4 read-only projection (`application/fhir+json`, `ETag`/`304`) |
+| `GET /docs`, `GET /openapi.yaml` | Public | Interactive Scalar OpenAPI 3.1 UI and raw OpenAPI `2.0.0` specification |
+| `GET /healthz`, `GET /readyz`, `GET /metrics` | Public | Liveness, Postgres+Redis readiness & Prometheus HTTP/CDS/dataset gauges |
+
+<br/>
 
 ---
 
 ## Measured Scale Benchmarks (`v2.0.0`)
 
-Measured locally on an Intel Core i5-4310U (2.00 GHz) against the **full live US openFDA NDC catalog (`24,285` clinical drugs, `111,166` marketed products, `211,218` NDC packages)** in PostgreSQL 16 + Redis 7 with SHA-256 auth, atomic Redis Lua rate limiting, in-memory rule cache, Prometheus metrics, and OpenTelemetry tracing enabled:
+Measured locally on an Intel Core i5-4310U (2.00 GHz) against the **full live US openFDA NDC catalog** (`24,285` clinical drugs · `111,166` products · `211,218` NDC packages) in PostgreSQL 16 + Redis 7 with auth, Redis Lua rate limiting, rule cache, Prometheus metrics, and OpenTelemetry tracing enabled:
 
-| Benchmark | Measured Result (24,285 Drugs / 111,166 Products) | Target SLO |
+| Workload | Measured Result | Target SLO |
 | :--- | :--- | :--- |
-| **Pure-Go 5-Engine CDS Core** (`BenchmarkReview_FullGeriatricRegimen`) | **74.3 µs/op** (~13,450 reviews/s/core, 5.9 KB, 133 allocs) | < 1 ms |
-| `GET /v1/drugs/search?q=simvasttin` (`pg_trgm` fuzzy typo search, 24k drugs) | **p50: 24.83 ms · p95: 39.94 ms** | p95 < 50 ms |
-| `GET /v1/drugs/rxcui/860975?include=ingredients,products` (Redis cached) | **p50: 7.73 ms · p95: 12.67 ms** | p95 < 50 ms |
-| `GET /v1/drugs/{id}/products?limit=25` (batched packages) | **p50: 10.82 ms · p95: 19.65 ms** | p95 < 50 ms |
-| `GET /fhir/r4/MedicationKnowledge/{id}` | **p50: 10.86 ms · p95: 22.17 ms** | p95 < 50 ms |
-| `POST /v1/cds/regimen-review` (4-drug cross-border + allergy + PGx + renal, rule cache) | **p50: 25.35 ms · p95: 40.17 ms** | p95 < 100 ms |
+| **Pure-Go 5-Engine CDS Core** (`BenchmarkReview_FullGeriatricRegimen`) | **74.3 µs/op** (~13,450/s/core · 5.9 KB · 133 allocs) | < 1 ms |
+| `GET /v1/drugs/search?q=simvasttin` (24k fuzzy typo search) | **p50 24.83 ms · p95 39.94 ms** | p95 < 50 ms |
+| `GET /v1/drugs/rxcui/860975` (Redis cached, ingredients + products) | **p50 7.73 ms · p95 12.67 ms** | p95 < 50 ms |
+| `GET /v1/drugs/{id}/products?limit=25` (batched packages) | **p50 10.82 ms · p95 19.65 ms** | p95 < 50 ms |
+| `GET /fhir/r4/MedicationKnowledge/{id}` | **p50 10.86 ms · p95 22.17 ms** | p95 < 50 ms |
+| `POST /v1/cds/regimen-review` (cross-border + allergy + PGx + renal) | **p50 25.35 ms · p95 40.17 ms** | p95 < 100 ms |
 
-Reproduce with `make bench` and `tests/load/regimen_review.js` (`k6`).
+Reproduce locally with `make bench` and [tests/load/regimen_review.js](tests/load/regimen_review.js) (`k6`).
+
+<br/>
 
 ---
 
-## Quick Start (< 60 Seconds)
+## Quick Start
+
+Run the full stack locally in under 60 seconds:
 
 ```bash
 # 1. Start PostgreSQL 16 (port 5439) and Redis 7 (port 6380)
 make up
 
-# 2. Apply embedded migrations & publish either the fast curated seed OR live US FDA bulk catalog:
+# 2. Apply migrations & publish either the curated seed OR live US FDA bulk catalog
 make migrate
-make seed                       # Fast 16-drug stress-test seed (25-check Verification Gate)
+make seed                         # Fast 16-drug stress-test seed (25-check gate)
 # OR:
-make ingest-us-sample LIMIT=1000  # Downloads openFDA NDC bulk zip & ingests 1,000 live US drugs
+make ingest-us-sample LIMIT=1000  # Streams 1,000 live US drugs from openFDA NDC
 # OR:
-make refresh-us                   # Full ~139k-record live US openFDA NDC catalog + snapshot prune
+make refresh-us                   # Full ~139k-record live US FDA catalog + snapshot prune
 
 # 3. Provision a developer API key (shown once; stored as SHA-256 hash)
 export API_KEY=$(make create-key | tail -n 1)
@@ -120,7 +198,14 @@ export API_KEY=$(make create-key | tail -n 1)
 make run-api
 ```
 
-Open interactive OpenAPI 3.1 docs at **`http://localhost:8080/docs`**, inspect dataset freshness metrics at **`http://localhost:8080/metrics`**, or test a cross-border Canadian `DIN` + US `RXNORM` regimen review from the terminal:
+Once running, open interactive OpenAPI 3.1 docs at **`http://localhost:8080/docs`** or inspect Prometheus metrics at **`http://localhost:8080/metrics`**.
+
+<br/>
+
+<details>
+<summary><strong>Example: Cross-Border Regimen Review (<code>curl</code>)</strong></summary>
+
+<br/>
 
 ```bash
 curl -sS -X POST http://localhost:8080/v1/cds/regimen-review \
@@ -139,7 +224,13 @@ curl -sS -X POST http://localhost:8080/v1/cds/regimen-review \
   }' | jq
 ```
 
-### Multi-Region & Global ETL CLI
+</details>
+
+<details>
+<summary><strong>Multi-Region & Global Bulk ETL CLI</strong></summary>
+
+<br/>
+
 ```bash
 go run ./cmd/etl ingest-global \
   --openfda-ndc data/raw/drug-ndc-0001-of-0001.json.zip \
@@ -153,25 +244,50 @@ go run ./cmd/etl ingest-global \
   --verify --publish
 ```
 
-### Testing & Verification
+</details>
+
+<details>
+<summary><strong>Testing, Verification & Maintenance Commands</strong></summary>
+
+<br/>
+
 ```bash
 make test              # Race-checked unit & pharmacist golden clinical tests
 make test-integration  # End-to-end suite against live PostgreSQL 16 + Redis 7
 make verify            # Standalone 25-check ETL Clinical Verification Gate
-make prune             # Leaf-to-root snapshot pruning (keeps active + N-1 rollback snapshots)
+make prune             # Atomic leaf-to-root snapshot pruning
 make bench             # Pure-Go CDS engine benchmarks
 make vet               # go vet + sqlc vet
 ```
 
+</details>
+
+<br/>
+
 ---
 
-## Architecture Decision Records (ADRs)
-- [ADR-001: PostgreSQL 16 + Redis Only](docs/adr/001-postgres-and-redis-only.md)
-- [ADR-002: ISO IDMP / RxNorm Layered Drug Model](docs/adr/002-iso-idmp-rxnorm-domain-model.md)
-- [ADR-003: Stateless PHI-Free Boundary & Transparent Rule-Based CDS](docs/adr/003-phi-free-and-transparent-cds.md)
-- [ADR-004: Declarative PostgreSQL + Pure Go (Zero PL/pgSQL)](docs/adr/004-declarative-sql-no-plpgsql.md)
-- [ADR-005: Pragmatic DDD inside Clean Layering](docs/adr/005-pragmatic-ddd-layered-go.md)
-- [ADR-006: Modern Idiomatic Go Stack](docs/adr/006-modern-idiomatic-go-stack.md)
-- [ADR-007: Hybrid "Clinical Rules-as-Code" Engine](docs/adr/007-clinical-rules-as-code.md)
-- [ADR-008: Streaming Bulk ETL, Cross-Border Reconciliation & CDS Coverage Transparency](docs/adr/008-bulk-etl-and-coverage-transparency.md)
-- [Full Master Blueprint](docs/architecture-blueprint.md)
+## Architecture Decision Records
+
+| ADR | Decision |
+| :--- | :--- |
+| [ADR-001](docs/adr/001-postgres-and-redis-only.md) | PostgreSQL 16 + Redis 7 Only |
+| [ADR-002](docs/adr/002-iso-idmp-rxnorm-domain-model.md) | ISO IDMP / RxNorm Layered Drug Model |
+| [ADR-003](docs/adr/003-phi-free-and-transparent-cds.md) | Stateless PHI-Free Boundary & Transparent Rule-Based CDS |
+| [ADR-004](docs/adr/004-declarative-sql-no-plpgsql.md) | Declarative PostgreSQL + Pure Go (Zero PL/pgSQL) |
+| [ADR-005](docs/adr/005-pragmatic-ddd-layered-go.md) | Pragmatic DDD inside Clean Layering |
+| [ADR-006](docs/adr/006-modern-idiomatic-go-stack.md) | Modern Idiomatic Go Stack |
+| [ADR-007](docs/adr/007-clinical-rules-as-code.md) | Hybrid "Clinical Rules-as-Code" Engine |
+| [ADR-008](docs/adr/008-bulk-etl-and-coverage-transparency.md) | Streaming Bulk ETL, Cross-Border Reconciliation & CDS Coverage Transparency |
+| [Blueprint](docs/architecture-blueprint.md) | Full Master Architecture Blueprint |
+
+<br/>
+
+---
+
+## License
+
+Copyright © 2026 **Solomon Ngwu (Khatchi)**.
+
+RxGuard is open-source software licensed under the **Apache License, Version 2.0**. You may freely use, modify, and distribute this software—including for commercial applications—in compliance with the license terms.
+
+See [LICENSE](LICENSE) for the full canonical license text and [NOTICE](NOTICE) for project attribution and public regulatory data provenance notices.
