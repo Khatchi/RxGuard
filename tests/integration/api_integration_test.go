@@ -61,8 +61,8 @@ func TestRxGuardEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("verified seed ETL failed: %v", err)
 	}
-	if summary.VerifiedChecks != 25 || !summary.Published {
-		t.Fatalf("expected 25 verified checks and published=true, got %+v", summary)
+	if summary.VerifiedChecks != 30 || !summary.Published {
+		t.Fatalf("expected 30 verified checks and published=true, got %+v", summary)
 	}
 
 	opt, err := redis.ParseURL(redisURL)
@@ -501,6 +501,25 @@ func TestRxGuardEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Runtime JSON RuleBundle plugin file layered on top of open YAML packs with zero Go recompilation.
+	customBundlePath := filepath.Join(filepath.Dir(emaFile), "commercial_bundle.json")
+	customBundleJSON := `{
+		"schema_version": "1.0",
+		"provider_name": "integration-commercial-bundle",
+		"duplication_rules": [{
+			"rule_id": "DUP-CLASS-STATIN",
+			"class_label": "HMG-CoA Reductase Inhibitors (Commercial Bundle Override)",
+			"severity": "major",
+			"max_allowed": 1,
+			"match_spec": {"atc_prefixes": ["C10AA"], "inn_list": ["simvastatin", "atorvastatin", "rosuvastatin"]},
+			"clinical_rationale": "Commercial bundle override: duplicate statins elevate rhabdomyolysis risk.",
+			"management": "Consolidate to a single statin."
+		}]
+	}`
+	if err := os.WriteFile(customBundlePath, []byte(customBundleJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	ingestRes, err := etl.RunIngestGlobal(ctx, pool, etl.IngestUSOptions{
 		OpenFDANDCPath:    ndcFixture,
 		FDAUNIIPath:       uniiFixture,
@@ -511,9 +530,10 @@ func TestRxGuardEndToEnd(t *testing.T) {
 		EMAMedicinesPath:  emaFile,
 		RejectsPath:       rejectsFile,
 		OverlaySeed: etl.SeedOptions{
-			SeedPath:      filepath.Join(root, "data/seed/clinical_seed.yaml"),
-			RulesDir:      filepath.Join(root, "data/clinical_rules"),
-			CanadaDPDPath: filepath.Join(root, "data/seed/health_canada_dpd.yaml"),
+			SeedPath:        filepath.Join(root, "data/seed/clinical_seed.yaml"),
+			RulesDir:        filepath.Join(root, "data/clinical_rules"),
+			RuleBundlePaths: []string{customBundlePath},
+			CanadaDPDPath:   filepath.Join(root, "data/seed/health_canada_dpd.yaml"),
 		},
 		Verify:  true,
 		Publish: true,
@@ -521,8 +541,8 @@ func TestRxGuardEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunIngestGlobal failed: %v", err)
 	}
-	if ingestRes.RecordsScanned != 4 || ingestRes.RecordsRejected != 1 || ingestRes.BulkClinicalDrugs != 2 || ingestRes.BulkProductsAdded != 6 || ingestRes.VerifiedChecks != 25 {
-		t.Fatalf("unexpected RunIngestGlobal summary (want 2 bulk drugs across 6 products and 25 checks): %+v", ingestRes)
+	if ingestRes.RecordsScanned != 4 || ingestRes.RecordsRejected != 1 || ingestRes.BulkClinicalDrugs != 2 || ingestRes.BulkProductsAdded != 6 || ingestRes.VerifiedChecks != 30 {
+		t.Fatalf("unexpected RunIngestGlobal summary (want 2 bulk drugs across 6 products and 30 checks): %+v", ingestRes)
 	}
 	if ingestRes.RegionStats["canada_dpd"].MatchedToCanonical != 1 || ingestRes.RegionStats["nhs_dmd"].MatchedToCanonical != 1 || ingestRes.RegionStats["ema_medicines"].MatchedToCanonical != 1 {
 		t.Fatalf("expected CA, GB, and EU to reconcile onto canonical Atorvastatin drug: %+v", ingestRes.RegionStats)
@@ -584,6 +604,53 @@ func TestRxGuardEndToEnd(t *testing.T) {
 	resBulkCDS.Body.Close()
 	if resBulkCDS.StatusCode != http.StatusOK || !bulkCDSParsed.IncompleteEvaluation || bulkCDSParsed.CoverageSummary.ScreenedCount != 1 || bulkCDSParsed.CoverageSummary.PartialCount != 1 || bulkCDSParsed.CoverageSummary.CatalogOnlyCount != 1 || len(bulkCDSParsed.PGxAlerts) != 1 {
 		t.Fatalf("expected 1 screened + 1 partial (Atorvastatin PGx alert) + 1 catalog_only (Azithromycin), got status=%d resp=%+v", resBulkCDS.StatusCode, bulkCDSParsed)
+	}
+
+	// 11. Therapeutic Duplication endpoint + cross-catalog (curated Simvastatin + bulk Atorvastatin) + commercial bundle override
+	rDupExact, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/cds/duplications/check",
+		bytes.NewBufferString(`{"medications":[{"system":"RXNORM","code":"617296"},{"system":"UNII","code":"804826J2HU"}]}`))
+	rDupExact.Header.Set("Content-Type", "application/json")
+	rDupExact.Header.Set("X-API-Key", devKey.Plaintext)
+	resDupExact, err := http.DefaultClient.Do(rDupExact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dupExactResp app.DuplicationCheckResponse
+	_ = json.NewDecoder(resDupExact.Body).Decode(&dupExactResp)
+	resDupExact.Body.Close()
+	if resDupExact.StatusCode != http.StatusOK || dupExactResp.TotalFound != 1 || dupExactResp.HighestSeverity != "major" || dupExactResp.Alerts[0].DuplicationType != "exact_ingredient" {
+		t.Fatalf("expected exact Augmentin+Amoxicillin duplication alert, got status=%d resp=%+v", resDupExact.StatusCode, dupExactResp)
+	}
+
+	rDupStatin, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/cds/duplications/check",
+		bytes.NewBufferString(`{"medications":[{"system":"RXNORM","code":"312961"},{"system":"NDC","code":"0071-0155-23"}]}`))
+	rDupStatin.Header.Set("Content-Type", "application/json")
+	rDupStatin.Header.Set("X-API-Key", devKey.Plaintext)
+	resDupStatin, err := http.DefaultClient.Do(rDupStatin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dupStatinResp app.DuplicationCheckResponse
+	_ = json.NewDecoder(resDupStatin.Body).Decode(&dupStatinResp)
+	resDupStatin.Body.Close()
+	if resDupStatin.StatusCode != http.StatusOK || dupStatinResp.TotalFound != 1 || dupStatinResp.Alerts[0].RuleID != "DUP-CLASS-STATIN" || !strings.Contains(dupStatinResp.Alerts[0].ClassLabel, "Commercial Bundle Override") {
+		t.Fatalf("expected DUP-CLASS-STATIN with commercial bundle override across curated+bulk statins, got status=%d resp=%+v", resDupStatin.StatusCode, dupStatinResp)
+	}
+
+	// Route-excluded NSAIDs (oral Ibuprofen + topical Diclofenac) must emit zero duplication alerts.
+	rDupRoute, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/cds/duplications/check",
+		bytes.NewBufferString(`{"medications":[{"system":"RXNORM","code":"197806"},{"system":"RXNORM","code":"855635"}]}`))
+	rDupRoute.Header.Set("Content-Type", "application/json")
+	rDupRoute.Header.Set("X-API-Key", devKey.Plaintext)
+	resDupRoute, err := http.DefaultClient.Do(rDupRoute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dupRouteResp app.DuplicationCheckResponse
+	_ = json.NewDecoder(resDupRoute.Body).Decode(&dupRouteResp)
+	resDupRoute.Body.Close()
+	if resDupRoute.StatusCode != http.StatusOK || dupRouteResp.TotalFound != 0 || dupRouteResp.HighestSeverity != "none" {
+		t.Fatalf("expected topical diclofenac excluded from NSAID duplication, got status=%d resp=%+v", resDupRoute.StatusCode, dupRouteResp)
 	}
 }
 

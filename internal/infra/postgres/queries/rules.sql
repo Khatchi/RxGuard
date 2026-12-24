@@ -97,3 +97,20 @@ FROM pgx_rules pr
 JOIN substances s ON s.substance_id = pr.substance_id
 WHERE pr.dataset_version_id = $1
 ORDER BY pr.rule_id;
+
+-- name: InsertDuplicationRule :exec
+INSERT INTO duplication_rules (
+    rule_id, dataset_version_id, class_label, severity, max_allowed,
+    match_spec, clinical_rationale, management, citations
+) VALUES (
+    $1, $2, $3, $4, $5,
+    $6, $7, $8, $9
+);
+
+-- name: ListDuplicationRulesByVersion :many
+SELECT
+    rule_id, dataset_version_id, class_label, severity, max_allowed,
+    match_spec, clinical_rationale, management, citations
+FROM duplication_rules
+WHERE dataset_version_id = $1
+ORDER BY rule_id;

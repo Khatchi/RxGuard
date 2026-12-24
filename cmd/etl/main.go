@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/Khatchi/rxguard/internal/config"
@@ -76,11 +77,14 @@ func run(logger *slog.Logger, args []string) error {
 	case "seed":
 		fs := flag.NewFlagSet("seed", flag.ContinueOnError)
 		seedPath := fs.String("seed-file", "data/seed/clinical_seed.yaml", "path to clinical seed YAML")
-		rulesDir := fs.String("rules-dir", "data/clinical_rules", "root directory of YAML clinical rule packs (ddi/, dosing/, allergy/, pgx/)")
+		rulesDir := fs.String("rules-dir", "data/clinical_rules", "root directory of YAML clinical rule packs (ddi/, dosing/, allergy/, pgx/, duplication/)")
+		extraRulesDirs := fs.String("extra-rules-dir", "", "optional comma-separated private/commercial rule directories layered after --rules-dir")
+		ruleBundles := fs.String("rule-bundle", "", "optional comma-separated JSON/YAML vendor-neutral RuleBundle files layered on top")
 		ddiPath := fs.String("ddi-file", "", "optional explicit DDI rule YAML file or directory override")
 		dosingPath := fs.String("dosing-file", "", "optional explicit dosing rule YAML file or directory override")
 		allergyPath := fs.String("allergy-file", "", "optional explicit allergy rule YAML file or directory override")
 		pgxPath := fs.String("pgx-file", "", "optional explicit CPIC PGx rule YAML file or directory override")
+		dupPath := fs.String("duplication-file", "", "optional explicit therapeutic duplication rule YAML file or directory override")
 		cpicTable := fs.String("cpic-table", "", "optional open CPIC CSV/TSV/ZIP table to merge via CPICTableRuleLoader")
 		canadaPath := fs.String("canada-file", "data/seed/health_canada_dpd.yaml", "path to Health Canada DPD seed YAML")
 		versionID := fs.String("version", "", "optional explicit dataset version ID")
@@ -91,17 +95,20 @@ func run(logger *slog.Logger, args []string) error {
 		}
 
 		summary, err := etl.RunSeed(ctx, pool, etl.SeedOptions{
-			SeedPath:         *seedPath,
-			RulesDir:         *rulesDir,
-			DDIRulesPath:     *ddiPath,
-			DosingRulesPath:  *dosingPath,
-			AllergyRulesPath: *allergyPath,
-			PGxRulesPath:     *pgxPath,
-			CPICTablePath:    *cpicTable,
-			CanadaDPDPath:    *canadaPath,
-			VersionID:        *versionID,
-			Verify:           *verify,
-			Publish:          *publish,
+			SeedPath:             *seedPath,
+			RulesDir:             *rulesDir,
+			ExtraRulesDirs:       splitCSVList(*extraRulesDirs),
+			RuleBundlePaths:      splitCSVList(*ruleBundles),
+			DDIRulesPath:         *ddiPath,
+			DosingRulesPath:      *dosingPath,
+			AllergyRulesPath:     *allergyPath,
+			PGxRulesPath:         *pgxPath,
+			DuplicationRulesPath: *dupPath,
+			CPICTablePath:        *cpicTable,
+			CanadaDPDPath:        *canadaPath,
+			VersionID:            *versionID,
+			Verify:               *verify,
+			Publish:              *publish,
 		})
 		if err != nil {
 			return fmt.Errorf("seed failed: %w", err)
@@ -115,6 +122,7 @@ func run(logger *slog.Logger, args []string) error {
 			"dosing_rules", summary.DosingRulesCount,
 			"allergy_rules", summary.AllergyRuleCount,
 			"pgx_rules", summary.PGxRulesCount,
+			"duplication_rules", summary.DuplicationRulesCount,
 			"verified_checks", summary.VerifiedChecks,
 			"published", summary.Published,
 		)
@@ -133,11 +141,14 @@ func run(logger *slog.Logger, args []string) error {
 		rejectsPath := fs.String("rejects", "data/raw/etl_rejects.jsonl", "optional JSONL quarantine file for rejected records")
 		limit := fs.Int("limit", 0, "optional max records to stream per source (0 = all)")
 		seedPath := fs.String("seed-file", "data/seed/clinical_seed.yaml", "path to curated overlay seed YAML")
-		rulesDir := fs.String("rules-dir", "data/clinical_rules", "root directory of YAML clinical rule packs (ddi/, dosing/, allergy/, pgx/)")
+		rulesDir := fs.String("rules-dir", "data/clinical_rules", "root directory of YAML clinical rule packs (ddi/, dosing/, allergy/, pgx/, duplication/)")
+		extraRulesDirs := fs.String("extra-rules-dir", "", "optional comma-separated private/commercial rule directories layered after --rules-dir")
+		ruleBundles := fs.String("rule-bundle", "", "optional comma-separated JSON/YAML vendor-neutral RuleBundle files layered on top")
 		ddiPath := fs.String("ddi-file", "", "optional explicit DDI rule YAML override")
 		dosingPath := fs.String("dosing-file", "", "optional explicit dosing rule YAML override")
 		allergyPath := fs.String("allergy-file", "", "optional explicit allergy rule YAML override")
 		pgxPath := fs.String("pgx-file", "", "optional explicit CPIC PGx rule YAML override")
+		dupPath := fs.String("duplication-file", "", "optional explicit therapeutic duplication rule YAML override")
 		cpicTable := fs.String("cpic-table", "", "optional open CPIC CSV/TSV/ZIP table to merge via CPICTableRuleLoader")
 		canadaPath := fs.String("canada-file", "data/seed/health_canada_dpd.yaml", "path to Health Canada DPD seed YAML")
 		versionID := fs.String("version", "", "optional explicit dataset version ID")
@@ -174,14 +185,17 @@ func run(logger *slog.Logger, args []string) error {
 			RejectsPath:       *rejectsPath,
 			Limit:             *limit,
 			OverlaySeed: etl.SeedOptions{
-				SeedPath:         *seedPath,
-				RulesDir:         *rulesDir,
-				DDIRulesPath:     *ddiPath,
-				DosingRulesPath:  *dosingPath,
-				AllergyRulesPath: *allergyPath,
-				PGxRulesPath:     *pgxPath,
-				CPICTablePath:    *cpicTable,
-				CanadaDPDPath:    *canadaPath,
+				SeedPath:             *seedPath,
+				RulesDir:             *rulesDir,
+				ExtraRulesDirs:       splitCSVList(*extraRulesDirs),
+				RuleBundlePaths:      splitCSVList(*ruleBundles),
+				DDIRulesPath:         *ddiPath,
+				DosingRulesPath:      *dosingPath,
+				AllergyRulesPath:     *allergyPath,
+				PGxRulesPath:         *pgxPath,
+				DuplicationRulesPath: *dupPath,
+				CPICTablePath:        *cpicTable,
+				CanadaDPDPath:        *canadaPath,
 			},
 			VersionID: *versionID,
 			Verify:    *verify,
@@ -289,4 +303,18 @@ func run(logger *slog.Logger, args []string) error {
 	default:
 		return fmt.Errorf("unknown command %q (expected migrate, seed, ingest-us, ingest-global, verify, prune, create-key, or fetch-dpd)", args[0])
 	}
+}
+
+// splitCSVList parses a comma-separated CLI flag into trimmed non-empty elements.
+func splitCSVList(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var out []string
+	for part := range strings.SplitSeq(raw, ",") {
+		if clean := strings.TrimSpace(part); clean != "" {
+			out = append(out, clean)
+		}
+	}
+	return out
 }

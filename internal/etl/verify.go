@@ -7,6 +7,7 @@ import (
 	"github.com/Khatchi/rxguard/internal/domain/cds/allergy"
 	"github.com/Khatchi/rxguard/internal/domain/cds/ddi"
 	"github.com/Khatchi/rxguard/internal/domain/cds/dosing"
+	"github.com/Khatchi/rxguard/internal/domain/cds/duplication"
 	"github.com/Khatchi/rxguard/internal/domain/cds/metrics"
 	"github.com/Khatchi/rxguard/internal/domain/cds/pgx"
 	"github.com/Khatchi/rxguard/internal/infra/postgres/sqlcgen"
@@ -21,7 +22,7 @@ type VerificationReport struct {
 	Checks       []string
 }
 
-// VerifySnapshot runs 25 golden clinical safety and structural integrity assertions against a staged
+// VerifySnapshot runs 30 golden clinical safety and structural integrity assertions against a staged
 // or active snapshot. Returning an error aborts atomic snapshot promotion so bad data never reaches production.
 func VerifySnapshot(ctx context.Context, q *sqlcgen.Queries, versionID string) (*VerificationReport, error) {
 	report := &VerificationReport{VersionID: versionID}
@@ -405,6 +406,90 @@ func VerifySnapshot(ctx context.Context, q *sqlcgen.Queries, versionID string) (
 			len(ddiRules), len(doseRules), len(allergyRules), len(pgxRules))
 	}
 	report.Checks = append(report.Checks, "snapshot_rule_pack_minimum_floors")
+
+	// Load compiled therapeutic duplication rules from staged snapshot.
+	rawDup, err := q.ListDuplicationRulesByVersion(ctx, versionID)
+	if err != nil {
+		return nil, fmt.Errorf("verify[duplication]: list rules: %w", err)
+	}
+	dupRules := make([]duplication.Rule, 0, len(rawDup))
+	for _, r := range rawDup {
+		spec, cits, err := duplication.ParseRuleSpec(r.MatchSpec, r.Citations)
+		if err != nil {
+			return nil, fmt.Errorf("verify[duplication]: parse rule %s: %w", r.RuleID, err)
+		}
+		dupRules = append(dupRules, duplication.Rule{
+			RuleID:            r.RuleID,
+			ClassLabel:        r.ClassLabel,
+			Severity:          ddi.Severity(r.Severity),
+			MaxAllowed:        int(r.MaxAllowed),
+			MatchSpec:         spec,
+			ClinicalRationale: r.ClinicalRationale,
+			Management:        r.Management,
+			Citations:         cits,
+		})
+	}
+
+	// 26. Therapeutic duplication rule floor: confirm >= 12 core outpatient classes loaded cleanly.
+	if len(dupRules) < 12 {
+		return nil, fmt.Errorf("verify[duplication_floor]: expected >=12 duplication rules, got %d", len(dupRules))
+	}
+	report.Checks = append(report.Checks, "duplication_rules_minimum_floor")
+
+	// 27. Exact combination active-ingredient duplication: Augmentin + Amoxicillin MUST trigger major.
+	resExactDup := duplication.Evaluate([]duplication.MedicationContext{
+		{
+			DisplayName: "Amoxicillin 875 mg / Clavulanate 125 mg Oral Tablet",
+			Route:       "ORAL",
+			Ingredients: []duplication.IngredientRef{
+				{UNII: "804826J2HU", INN: "amoxicillin", Name: "Amoxicillin"},
+				{UNII: "23521W1S24", INN: "clavulanic acid", Name: "Clavulanic Acid"},
+			},
+		},
+		{
+			DisplayName: "Amoxicillin 500 mg Oral Capsule",
+			Route:       "ORAL",
+			Ingredients: []duplication.IngredientRef{{UNII: "804826J2HU", INN: "amoxicillin", Name: "Amoxicillin"}},
+		},
+	}, dupRules, nil)
+	if resExactDup.HighestSeverity != ddi.SeverityMajor || resExactDup.TotalFound != 1 || resExactDup.Alerts[0].DuplicationType != duplication.TypeExactIngredient {
+		return nil, fmt.Errorf("verify[duplication_exact_combo]: expected 1 major exact alert for Augmentin+Amoxicillin, got %+v", resExactDup)
+	}
+	report.Checks = append(report.Checks, "duplication_exact_augmentin_amoxicillin_major")
+
+	// 28. Dual RAAS blockade (Lisinopril + Losartan) MUST trigger contraindicated class duplication.
+	resDualRAAS := duplication.Evaluate([]duplication.MedicationContext{
+		{DisplayName: "Lisinopril 10 mg", Route: "ORAL", Ingredients: []duplication.IngredientRef{{UNII: "E7199S1YWR", INN: "lisinopril", Name: "Lisinopril"}}, ATCCodes: []string{"C09AA03"}},
+		{DisplayName: "Losartan 50 mg", Route: "ORAL", Ingredients: []duplication.IngredientRef{{INN: "losartan", Name: "Losartan"}}},
+	}, dupRules, nil)
+	if resDualRAAS.HighestSeverity != ddi.SeverityContraindicated || resDualRAAS.TotalFound != 1 {
+		return nil, fmt.Errorf("verify[duplication_dual_raas]: expected contraindicated dual RAAS alert, got %+v", resDualRAAS)
+	}
+	report.Checks = append(report.Checks, "duplication_class_dual_raas_contraindicated")
+
+	// 29. Systemic NSAID class duplication triggers on oral Ibuprofen+Naproxen but excludes topical Diclofenac.
+	resNSAIDOral := duplication.Evaluate([]duplication.MedicationContext{
+		{DisplayName: "Ibuprofen 400 mg", Route: "ORAL", Ingredients: []duplication.IngredientRef{{UNII: "WK2XYI10QM", INN: "ibuprofen", Name: "Ibuprofen"}}, ATCCodes: []string{"M01AE01"}},
+		{DisplayName: "Naproxen 500 mg", Route: "ORAL", Ingredients: []duplication.IngredientRef{{INN: "naproxen", Name: "Naproxen"}}},
+	}, dupRules, nil)
+	resNSAIDTop := duplication.Evaluate([]duplication.MedicationContext{
+		{DisplayName: "Ibuprofen 400 mg", Route: "ORAL", Ingredients: []duplication.IngredientRef{{UNII: "WK2XYI10QM", INN: "ibuprofen", Name: "Ibuprofen"}}, ATCCodes: []string{"M01AE01"}},
+		{DisplayName: "Diclofenac Topical Gel", Route: "TOPICAL", Ingredients: []duplication.IngredientRef{{UNII: "144O8QL0L1", INN: "diclofenac", Name: "Diclofenac"}}, ATCCodes: []string{"M01AB05"}},
+	}, dupRules, nil)
+	if resNSAIDOral.HighestSeverity != ddi.SeverityMajor || resNSAIDTop.TotalFound != 0 {
+		return nil, fmt.Errorf("verify[duplication_nsaid_route]: oral=%q topical_count=%d", resNSAIDOral.HighestSeverity, resNSAIDTop.TotalFound)
+	}
+	report.Checks = append(report.Checks, "duplication_class_nsaid_route_specificity")
+
+	// 30. Alert-fatigue hygiene: duplicate oral Ibuprofen emits exact alert only (no redundant class spam).
+	resNoSpam := duplication.Evaluate([]duplication.MedicationContext{
+		{DisplayName: "Ibuprofen 200 mg", Route: "ORAL", Ingredients: []duplication.IngredientRef{{UNII: "WK2XYI10QM", INN: "ibuprofen", Name: "Ibuprofen"}}, ATCCodes: []string{"M01AE01"}},
+		{DisplayName: "Ibuprofen 600 mg", Route: "ORAL", Ingredients: []duplication.IngredientRef{{UNII: "WK2XYI10QM", INN: "ibuprofen", Name: "Ibuprofen"}}, ATCCodes: []string{"M01AE01"}},
+	}, dupRules, nil)
+	if resNoSpam.TotalFound != 1 || resNoSpam.Alerts[0].DuplicationType != duplication.TypeExactIngredient {
+		return nil, fmt.Errorf("verify[duplication_no_spam]: expected 1 exact alert only, got %+v", resNoSpam)
+	}
+	report.Checks = append(report.Checks, "duplication_no_redundant_exact_plus_class_spam")
 
 	report.ChecksPassed = len(report.Checks)
 	return report, nil

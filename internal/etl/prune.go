@@ -88,6 +88,7 @@ func deleteSnapshotLeafToRoot(ctx context.Context, pool *pgxpool.Pool, versionID
 
 	stmts := []string{
 		`DELETE FROM external_codes WHERE dataset_version_id = $1`,
+		`DELETE FROM duplication_rules WHERE dataset_version_id = $1`,
 		`DELETE FROM pgx_rules WHERE dataset_version_id = $1`,
 		`DELETE FROM allergy_cross_reactivity_rules WHERE dataset_version_id = $1`,
 		`DELETE FROM dosing_rules WHERE dataset_version_id = $1`,

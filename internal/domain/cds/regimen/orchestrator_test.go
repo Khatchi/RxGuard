@@ -6,6 +6,7 @@ import (
 	"github.com/Khatchi/rxguard/internal/domain/cds/allergy"
 	"github.com/Khatchi/rxguard/internal/domain/cds/ddi"
 	"github.com/Khatchi/rxguard/internal/domain/cds/dosing"
+	"github.com/Khatchi/rxguard/internal/domain/cds/duplication"
 	"github.com/Khatchi/rxguard/internal/domain/cds/metrics"
 	"github.com/Khatchi/rxguard/internal/domain/cds/pgx"
 	"github.com/shopspring/decimal"
@@ -40,6 +41,10 @@ func TestReview_UnifiedGeriatricRegimen(t *testing.T) {
 		PGxMeds: []pgx.MedicationContext{
 			{DisplayName: "Clopidogrel 75 mg", SubstanceUNIIs: []string{"A74586SNO7"}},
 		},
+		DuplicationMeds: []duplication.MedicationContext{
+			{DisplayName: "Lisinopril 10 mg", Route: "ORAL", Ingredients: []duplication.IngredientRef{{INN: "lisinopril", Name: "Lisinopril"}}, ATCCodes: []string{"C09AA03"}},
+			{DisplayName: "Losartan 50 mg", Route: "ORAL", Ingredients: []duplication.IngredientRef{{INN: "losartan", Name: "Losartan"}}},
+		},
 		Allergies: []allergy.AllergyContext{
 			{AllergenName: "Amoxicillin", SubstanceUNII: "804826J2HU", R1Groups: []string{"R1_AMINO_PENICILLIN"}, ReactionType: allergy.ReactionIgEAnaphylaxis},
 		},
@@ -70,6 +75,9 @@ func TestReview_UnifiedGeriatricRegimen(t *testing.T) {
 		PGxRules: []pgx.Rule{
 			{RuleID: "PGX-CYP2C19-CLOPIDOGREL-PM", Gene: "CYP2C19", Phenotype: "Poor Metabolizer", SubstanceUNII: "A74586SNO7", SubstanceName: "Clopidogrel", CPICLevel: "A", Recommendation: "Avoid clopidogrel; use prasugrel or ticagrelor."},
 		},
+		DuplicationRules: []duplication.Rule{
+			{RuleID: "DUP-CLASS-RAAS", ClassLabel: "RAAS Inhibitors", Severity: ddi.SeverityContraindicated, MaxAllowed: 1, MatchSpec: duplication.MatchSpec{ATCPrefixes: []string{"C09A"}, INNList: []string{"losartan"}}},
+		},
 		Unmapped: []ddi.UnmappedInput{{Field: "medications[4]", System: "NDC", Code: "99999-999-99", Reason: "code_not_found"}},
 	})
 	if err != nil {
@@ -81,7 +89,7 @@ func TestReview_UnifiedGeriatricRegimen(t *testing.T) {
 	if res.Summary.HighestSeverity != ddi.SeverityContraindicated {
 		t.Fatalf("HighestSeverity = %q, want contraindicated", res.Summary.HighestSeverity)
 	}
-	if res.Summary.InteractionCount != 1 || res.Summary.DosingAlertCount != 2 || res.Summary.AllergyAlertCnt != 1 || res.Summary.PGxAlertCount != 1 {
+	if res.Summary.InteractionCount != 1 || res.Summary.DosingAlertCount != 2 || res.Summary.AllergyAlertCnt != 1 || res.Summary.PGxAlertCount != 1 || res.Summary.DuplicationAlertCount != 1 {
 		t.Fatalf("unexpected summary counts: %+v", res.Summary)
 	}
 	if res.AllergyAlerts[0].Severity != allergy.SeverityInfo || res.AllergyAlerts[0].RiskLevel != allergy.RiskNegligible {

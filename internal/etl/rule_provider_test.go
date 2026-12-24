@@ -74,3 +74,62 @@ func TestCPICTableRuleLoader(t *testing.T) {
 		t.Fatalf("unexpected CPIC bundle: %+v", b.PGxRules)
 	}
 }
+
+// TestBundleFileRuleLoader_JSONAndYAML verifies vendor-neutral runtime RuleBundle loading and override semantics.
+func TestBundleFileRuleLoader_JSONAndYAML(t *testing.T) {
+	dir := t.TempDir()
+
+	jsonPath := filepath.Join(dir, "vendor.json")
+	jsonBody := `{
+		"schema_version": "1.0",
+		"provider_name": "acme-commercial-cds",
+		"ddi_rules": [{"rule_id": "DDI-1", "rule_kind": "pair", "severity": "contraindicated"}],
+		"duplication_rules": [{
+			"rule_id": "DUP-CLASS-CUSTOM",
+			"class_label": "Custom Commercial Class",
+			"severity": "major",
+			"max_allowed": 1,
+			"match_spec": {"inn_list": ["ibuprofen", "naproxen"]},
+			"clinical_rationale": "Custom rationale",
+			"management": "Custom management"
+		}]
+	}`
+	if err := os.WriteFile(jsonPath, []byte(jsonBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := (BundleFileRuleLoader{Path: jsonPath}).Load(context.Background())
+	if err != nil {
+		t.Fatalf("BundleFileRuleLoader(JSON) error: %v", err)
+	}
+	if b.ProviderName != "acme-commercial-cds" || len(b.DDIRules) != 1 || len(b.DuplicationRules) != 1 {
+		t.Fatalf("unexpected JSON bundle: %+v", b)
+	}
+
+	// Verify invalid severity fails fast.
+	badPath := filepath.Join(dir, "bad.yaml")
+	badBody := "duplication_rules:\n  - rule_id: DUP-BAD\n    severity: critical_typo\n"
+	if err := os.WriteFile(badPath, []byte(badBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (BundleFileRuleLoader{Path: badPath}).Load(context.Background()); err == nil {
+		t.Fatal("expected validation error for invalid duplication severity")
+	}
+
+	// Verify CompositeRuleLoader overrides duplication rules by RuleID.
+	yamlOverride := filepath.Join(dir, "override.yaml")
+	overrideBody := "duplication_rules:\n  - rule_id: DUP-CLASS-CUSTOM\n    class_label: Overridden\n    severity: contraindicated\n"
+	if err := os.WriteFile(yamlOverride, []byte(overrideBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	merged, err := (CompositeRuleLoader{Loaders: []RulePackLoader{
+		BundleFileRuleLoader{Path: jsonPath},
+		BundleFileRuleLoader{Path: yamlOverride},
+	}}).Load(context.Background())
+	if err != nil {
+		t.Fatalf("CompositeRuleLoader error: %v", err)
+	}
+	if len(merged.DuplicationRules) != 1 || merged.DuplicationRules[0].Severity != "contraindicated" {
+		t.Fatalf("expected DUP-CLASS-CUSTOM overridden to contraindicated, got %+v", merged.DuplicationRules)
+	}
+}

@@ -84,6 +84,43 @@ func (q *Queries) InsertDosingRule(ctx context.Context, arg InsertDosingRulePara
 	return err
 }
 
+const insertDuplicationRule = `-- name: InsertDuplicationRule :exec
+INSERT INTO duplication_rules (
+    rule_id, dataset_version_id, class_label, severity, max_allowed,
+    match_spec, clinical_rationale, management, citations
+) VALUES (
+    $1, $2, $3, $4, $5,
+    $6, $7, $8, $9
+)
+`
+
+type InsertDuplicationRuleParams struct {
+	RuleID            string `json:"rule_id"`
+	DatasetVersionID  string `json:"dataset_version_id"`
+	ClassLabel        string `json:"class_label"`
+	Severity          string `json:"severity"`
+	MaxAllowed        int16  `json:"max_allowed"`
+	MatchSpec         []byte `json:"match_spec"`
+	ClinicalRationale string `json:"clinical_rationale"`
+	Management        string `json:"management"`
+	Citations         []byte `json:"citations"`
+}
+
+func (q *Queries) InsertDuplicationRule(ctx context.Context, arg InsertDuplicationRuleParams) error {
+	_, err := q.db.Exec(ctx, insertDuplicationRule,
+		arg.RuleID,
+		arg.DatasetVersionID,
+		arg.ClassLabel,
+		arg.Severity,
+		arg.MaxAllowed,
+		arg.MatchSpec,
+		arg.ClinicalRationale,
+		arg.Management,
+		arg.Citations,
+	)
+	return err
+}
+
 const insertInteractionRule = `-- name: InsertInteractionRule :exec
 INSERT INTO interaction_rules (
     rule_id, dataset_version_id, rule_kind, severity, evidence_level,
@@ -297,6 +334,45 @@ func (q *Queries) ListDosingRulesWithSubstanceByVersion(ctx context.Context, dat
 			&i.IndicationLabel,
 			&i.Route,
 			&i.RuleSpec,
+			&i.Citations,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDuplicationRulesByVersion = `-- name: ListDuplicationRulesByVersion :many
+SELECT
+    rule_id, dataset_version_id, class_label, severity, max_allowed,
+    match_spec, clinical_rationale, management, citations
+FROM duplication_rules
+WHERE dataset_version_id = $1
+ORDER BY rule_id
+`
+
+func (q *Queries) ListDuplicationRulesByVersion(ctx context.Context, datasetVersionID string) ([]DuplicationRule, error) {
+	rows, err := q.db.Query(ctx, listDuplicationRulesByVersion, datasetVersionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DuplicationRule{}
+	for rows.Next() {
+		var i DuplicationRule
+		if err := rows.Scan(
+			&i.RuleID,
+			&i.DatasetVersionID,
+			&i.ClassLabel,
+			&i.Severity,
+			&i.MaxAllowed,
+			&i.MatchSpec,
+			&i.ClinicalRationale,
+			&i.Management,
 			&i.Citations,
 		); err != nil {
 			return nil, err
