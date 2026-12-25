@@ -251,6 +251,36 @@ go run ./cmd/etl ingest-global \
 </details>
 
 <details>
+<summary><strong>Go Client SDK (<code>pkg/rxguard</code>) &amp; <code>rxguard</code> CLI</strong></summary>
+
+<br/>
+
+Install the zero-dependency Go SDK or standalone CLI binary:
+
+```bash
+go get github.com/Khatchi/rxguard/pkg/rxguard
+go install github.com/Khatchi/rxguard/cmd/rxguard@latest
+```
+
+```bash
+# 100% offline renal & anthropometric calculator (no server needed)
+rxguard metrics --age 68 --sex female --weight 92 --height 162 --scr 1.6
+
+# Save credentials & inspect live API (covers 100% of REST, CDS, and FHIR endpoints)
+rxguard config set --url http://localhost:8080 --api-key "$API_KEY"
+rxguard status
+rxguard search simvasttin --country CA
+rxguard drug 860975 --products
+rxguard codes resolve --file formulary.csv --json
+
+# Standalone CDS engines & CI/CD safety gate (exits 2 on threshold breach)
+rxguard check duplications --med RXNORM:617296 --med UNII:804826J2HU
+rxguard review --med DIN:02238682 --med RXNORM:198051 --gene CYP2C19:PM --fail-on contraindicated
+```
+
+</details>
+
+<details>
 <summary><strong>Testing, Verification & Maintenance Commands</strong></summary>
 
 <br/>
