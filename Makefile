@@ -6,7 +6,7 @@ endif
 DATABASE_URL ?= postgres://rxguard:rxguard_dev@localhost:5439/rxguard?sslmode=disable
 REDIS_URL ?= redis://localhost:6380/0
 
-.PHONY: up down sqlc migrate seed ingest-us ingest-us-sample refresh-us verify prune create-key list-keys revoke-key run-api test test-clinical test-integration bench vet
+.PHONY: up down sqlc migrate seed ingest-us ingest-us-sample refresh-us verify prune create-key list-keys revoke-key run-api build-cli install-cli test test-clinical test-integration bench vet
 
 up:
 	docker compose -f deployments/docker-compose.yml up -d
@@ -48,6 +48,12 @@ revoke-key:
 
 run-api:
 	DATABASE_URL="$(DATABASE_URL)" REDIS_URL="$(REDIS_URL)" go run ./cmd/api
+
+build-cli:
+	go build -trimpath -o bin/rxguard ./cmd/rxguard
+
+install-cli:
+	go install ./cmd/rxguard
 
 test:
 	go test -race -v ./...

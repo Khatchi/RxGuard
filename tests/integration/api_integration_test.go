@@ -24,6 +24,7 @@ import (
 	"github.com/Khatchi/rxguard/internal/infra/postgres/sqlcgen"
 	redisinfra "github.com/Khatchi/rxguard/internal/infra/redis"
 	httpapi "github.com/Khatchi/rxguard/internal/transport/http"
+	"github.com/Khatchi/rxguard/pkg/rxguard"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
@@ -713,6 +714,51 @@ func TestRxGuardEndToEnd(t *testing.T) {
 	resAfter.Body.Close()
 	if resAfter.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("revoked key status = %d, want 401", resAfter.StatusCode)
+	}
+
+	// 13. Public Go Client SDK (pkg/rxguard) live wire-contract verification
+	sdk, err := rxguard.NewClient(srv.URL, devKey.Plaintext)
+	if err != nil {
+		t.Fatalf("rxguard.NewClient error: %v", err)
+	}
+	if h, err := sdk.Health(ctx); err != nil || h.Version != "v2.2.0-test" {
+		t.Fatalf("sdk.Health failed: %+v err=%v", h, err)
+	}
+	if ds, err := sdk.CurrentDataset(ctx); err != nil || ds.VersionID == "" {
+		t.Fatalf("sdk.CurrentDataset failed: %+v err=%v", ds, err)
+	}
+	sdkSearch, err := sdk.SearchDrugs(ctx, rxguard.SearchOptions{Query: "simvasttin", Limit: 5})
+	if err != nil || sdkSearch.Count == 0 {
+		t.Fatalf("sdk.SearchDrugs failed: %+v err=%v", sdkSearch, err)
+	}
+	sdkDrug, err := sdk.GetDrugByRxCUI(ctx, "860975", rxguard.DrugLookupOptions{IncludeIngredients: true, IncludeProducts: true})
+	if err != nil || len(sdkDrug.Ingredients) == 0 {
+		t.Fatalf("sdk.GetDrugByRxCUI failed: %+v err=%v", sdkDrug, err)
+	}
+	if _, err := sdk.ListDrugProducts(ctx, sdkDrug.ClinicalDrugID, rxguard.ProductsOptions{Limit: 10}); err != nil {
+		t.Fatalf("sdk.ListDrugProducts failed: %v", err)
+	}
+	if _, err := sdk.GetSubstance(ctx, sdkDrug.Ingredients[0].SubstanceID); err != nil {
+		t.Fatalf("sdk.GetSubstance failed: %v", err)
+	}
+	if _, err := sdk.GetFHIRMedicationKnowledge(ctx, sdkDrug.ClinicalDrugID, ""); err != nil {
+		t.Fatalf("sdk.GetFHIRMedicationKnowledge failed: %v", err)
+	}
+	if res, err := sdk.ResolveCodes(ctx, []rxguard.CodeInput{{System: "DIN", Code: "02238682"}}); err != nil || len(res.Resolved) != 1 {
+		t.Fatalf("sdk.ResolveCodes failed: %+v err=%v", res, err)
+	}
+	sdkDup, err := sdk.CheckDuplications(ctx, rxguard.DuplicationCheckRequest{
+		Medications: []rxguard.MedicationInput{{System: "RXNORM", Code: "617296"}, {System: "UNII", Code: "804826J2HU"}},
+	})
+	if err != nil || sdkDup.TotalFound != 1 || sdkDup.HighestSeverity != "major" {
+		t.Fatalf("sdk.CheckDuplications failed: %+v err=%v", sdkDup, err)
+	}
+	sdkRev, err := sdk.ReviewRegimen(ctx, rxguard.RegimenReviewRequest{
+		Medications: []rxguard.MedicationInput{{System: "DIN", Code: "02238682"}, {System: "RXNORM", Code: "198051"}},
+		Genotypes:   []rxguard.GenotypeInput{{Gene: "CYP2C19", Phenotype: "PM"}},
+	})
+	if err != nil || sdkRev.Summary.HighestSeverity != "contraindicated" || sdkRev.Summary.InteractionCount != 1 {
+		t.Fatalf("sdk.ReviewRegimen failed: %+v err=%v", sdkRev, err)
 	}
 }
 
