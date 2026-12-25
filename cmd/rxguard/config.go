@@ -50,6 +50,7 @@ func saveConfig(path string, cfg cliConfig) error {
 	if err := os.MkdirAll(filepath.Dir(filepath.Clean(path)), 0o700); err != nil {
 		return fmt.Errorf("create config directory: %w", err)
 	}
+	// #nosec G117 -- intentional persistence of user CLI credentials in 0600 owner-only config file
 	raw, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode config: %w", err)
