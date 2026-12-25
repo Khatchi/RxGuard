@@ -6,7 +6,7 @@ metadata:
     app.kubernetes.io/name: rxguard
     app.kubernetes.io/component: etl
 spec:
-  # Weekly Sunday 03:00 UTC dataset refresh: download -> stage -> 25-check gate -> atomic flip -> prune
+  # Weekly Sunday 03:00 UTC dataset refresh: download -> stage -> 30-check gate -> atomic flip
   schedule: "0 3 * * 0"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
@@ -28,7 +28,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: rxguard-etl
-              image: ghcr.io/khatchi/rxguard:v2.0.0
+              image: ghcr.io/khatchi/rxguard:v2.2.0
               imagePullPolicy: IfNotPresent
               command:
                 - /app/rxguard-etl

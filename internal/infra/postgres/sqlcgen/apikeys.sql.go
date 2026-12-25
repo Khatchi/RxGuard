@@ -7,6 +7,7 @@ package sqlcgen
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -56,4 +57,80 @@ func (q *Queries) InsertAPIKey(ctx context.Context, arg InsertAPIKeyParams) erro
 		arg.Tier,
 	)
 	return err
+}
+
+const listAPIKeys = `-- name: ListAPIKeys :many
+SELECT key_id, key_prefix, owner_name, tier, is_active, created_at, revoked_at
+FROM api_keys
+ORDER BY created_at DESC
+`
+
+type ListAPIKeysRow struct {
+	KeyID     uuid.UUID  `json:"key_id"`
+	KeyPrefix string     `json:"key_prefix"`
+	OwnerName string     `json:"owner_name"`
+	Tier      string     `json:"tier"`
+	IsActive  bool       `json:"is_active"`
+	CreatedAt time.Time  `json:"created_at"`
+	RevokedAt *time.Time `json:"revoked_at"`
+}
+
+func (q *Queries) ListAPIKeys(ctx context.Context) ([]ListAPIKeysRow, error) {
+	rows, err := q.db.Query(ctx, listAPIKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAPIKeysRow{}
+	for rows.Next() {
+		var i ListAPIKeysRow
+		if err := rows.Scan(
+			&i.KeyID,
+			&i.KeyPrefix,
+			&i.OwnerName,
+			&i.Tier,
+			&i.IsActive,
+			&i.CreatedAt,
+			&i.RevokedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const revokeAPIKeyByPrefix = `-- name: RevokeAPIKeyByPrefix :one
+UPDATE api_keys
+SET is_active = FALSE, revoked_at = NOW()
+WHERE key_prefix = $1 AND is_active = TRUE
+RETURNING key_id, key_prefix, owner_name, tier, is_active, created_at, revoked_at
+`
+
+type RevokeAPIKeyByPrefixRow struct {
+	KeyID     uuid.UUID  `json:"key_id"`
+	KeyPrefix string     `json:"key_prefix"`
+	OwnerName string     `json:"owner_name"`
+	Tier      string     `json:"tier"`
+	IsActive  bool       `json:"is_active"`
+	CreatedAt time.Time  `json:"created_at"`
+	RevokedAt *time.Time `json:"revoked_at"`
+}
+
+func (q *Queries) RevokeAPIKeyByPrefix(ctx context.Context, keyPrefix string) (RevokeAPIKeyByPrefixRow, error) {
+	row := q.db.QueryRow(ctx, revokeAPIKeyByPrefix, keyPrefix)
+	var i RevokeAPIKeyByPrefixRow
+	err := row.Scan(
+		&i.KeyID,
+		&i.KeyPrefix,
+		&i.OwnerName,
+		&i.Tier,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.RevokedAt,
+	)
+	return i, err
 }

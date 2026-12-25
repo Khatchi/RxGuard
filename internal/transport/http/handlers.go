@@ -27,29 +27,41 @@ type Server struct {
 	logger    *slog.Logger
 	readiness []ReadinessChecker
 	metrics   *observability.Metrics
+	version   string
 }
 
 type RouterOptions struct {
-	Readiness     []ReadinessChecker
-	KeyStore      KeyLookup
-	RateLimiter   Limiter
-	RateLimitCfg  RateLimitConfig
-	Metrics       *observability.Metrics
-	EnableTracing bool
-	DisableAuth   bool
+	Readiness          []ReadinessChecker
+	KeyStore           KeyLookup
+	RateLimiter        Limiter
+	RateLimitCfg       RateLimitConfig
+	Metrics            *observability.Metrics
+	CORSAllowedOrigins []string
+	Version            string
+	EnableTracing      bool
+	DisableAuth        bool
 }
 
 func NewRouter(svc *app.Service, logger *slog.Logger, opts RouterOptions) http.Handler {
+	ver := strings.TrimSpace(opts.Version)
+	if ver == "" {
+		ver = "dev"
+	}
 	s := &Server{
 		svc:       svc,
 		logger:    logger,
 		readiness: opts.Readiness,
 		metrics:   opts.Metrics,
+		version:   ver,
 	}
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Recoverer)
+	r.Use(SecurityHeaders())
+	if len(opts.CORSAllowedOrigins) > 0 {
+		r.Use(CORS(opts.CORSAllowedOrigins))
+	}
 	r.Use(middleware.Timeout(30 * time.Second))
 	if opts.EnableTracing {
 		r.Use(observability.TracingMiddleware("rxguard-api"))
@@ -118,6 +130,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, "", map[string]any{
 		"status":  "ok",
 		"service": "rxguard-api",
+		"version": s.version,
 	})
 }
 

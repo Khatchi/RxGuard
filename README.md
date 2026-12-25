@@ -200,7 +200,7 @@ export API_KEY=$(make create-key | tail -n 1)
 make run-api
 ```
 
-Once running, open interactive OpenAPI 3.1 docs at **`http://localhost:8080/docs`** or inspect Prometheus metrics at **`http://localhost:8080/metrics`**.
+Once running, open interactive OpenAPI 3.1 docs at **`http://localhost:8080/docs`** or inspect Prometheus metrics at **`http://localhost:8080/metrics`**. Multi-arch distroless container images (`linux/amd64`, `linux/arm64`) are also published automatically on each release tag at **`ghcr.io/khatchi/rxguard`**.
 
 <br/>
 
@@ -259,6 +259,8 @@ go run ./cmd/etl ingest-global \
 make test              # Race-checked unit & pharmacist golden clinical tests
 make test-integration  # End-to-end suite against live PostgreSQL 16 + Redis 7
 make verify            # Standalone 30-check ETL Clinical Verification Gate
+make list-keys         # Inspect API keys (prefix, owner, tier, status — never hashes)
+make revoke-key PREFIX=<8hex>  # Immediately revoke an API key
 make prune             # Atomic leaf-to-root snapshot pruning
 make bench             # Pure-Go CDS engine benchmarks
 make vet               # go vet + sqlc vet
