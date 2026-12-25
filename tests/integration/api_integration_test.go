@@ -107,27 +107,48 @@ func TestRxGuardEndToEnd(t *testing.T) {
 	metrics := observability.NewMetrics()
 	svc := app.NewService(pool, redisinfra.NewCache(rdb))
 	router := httpapi.NewRouter(svc, logger, httpapi.RouterOptions{
-		Readiness:     []httpapi.ReadinessChecker{pool},
-		KeyStore:      httpapi.NewPostgresKeyStore(pool),
-		RateLimiter:   redisinfra.NewRateLimiter(rdb),
-		RateLimitCfg:  httpapi.RateLimitConfig{Limits: map[auth.Tier]int{auth.TierFree: 2, auth.TierDeveloper: 10000}, Window: time.Hour},
-		Metrics:       metrics,
-		EnableTracing: true,
+		Readiness:          []httpapi.ReadinessChecker{pool},
+		KeyStore:           httpapi.NewPostgresKeyStore(pool),
+		RateLimiter:        redisinfra.NewRateLimiter(rdb),
+		RateLimitCfg:       httpapi.RateLimitConfig{Limits: map[auth.Tier]int{auth.TierFree: 2, auth.TierDeveloper: 10000}, Window: time.Hour},
+		Metrics:            metrics,
+		CORSAllowedOrigins: []string{"https://app.example.com"},
+		Version:            "v2.2.0-test",
+		EnableTracing:      true,
 	})
 
 	srv := httptest.NewServer(router)
 	defer srv.Close()
 
-	// 1. Public docs & OpenAPI spec
+	// 1. Public docs, OpenAPI spec, security headers, build version & CORS preflight
 	for _, path := range []string{"/healthz", "/readyz", "/docs", "/openapi.yaml"} {
 		resp, err := http.Get(srv.URL + path)
 		if err != nil {
 			t.Fatalf("GET %s error: %v", path, err)
 		}
+		bodyBytes, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET %s status = %d, want 200", path, resp.StatusCode)
 		}
+		if resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("GET %s missing X-Content-Type-Options: nosniff", path)
+		}
+		if path == "/healthz" && !strings.Contains(string(bodyBytes), `"v2.2.0-test"`) {
+			t.Fatalf("GET /healthz missing version field: %s", string(bodyBytes))
+		}
+	}
+
+	preReq, _ := http.NewRequest(http.MethodOptions, srv.URL+"/v1/cds/regimen-review", nil)
+	preReq.Header.Set("Origin", "https://app.example.com")
+	preReq.Header.Set("Access-Control-Request-Method", "POST")
+	preResp, err := http.DefaultClient.Do(preReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preResp.Body.Close()
+	if preResp.StatusCode != http.StatusNoContent || preResp.Header.Get("Access-Control-Allow-Origin") != "https://app.example.com" {
+		t.Fatalf("CORS preflight = %d / ACAO=%q, want 204 / https://app.example.com", preResp.StatusCode, preResp.Header.Get("Access-Control-Allow-Origin"))
 	}
 
 	// 2. Missing API key -> 401
@@ -651,6 +672,47 @@ func TestRxGuardEndToEnd(t *testing.T) {
 	resDupRoute.Body.Close()
 	if resDupRoute.StatusCode != http.StatusOK || dupRouteResp.TotalFound != 0 || dupRouteResp.HighestSeverity != "none" {
 		t.Fatalf("expected topical diclofenac excluded from NSAID duplication, got status=%d resp=%+v", resDupRoute.StatusCode, dupRouteResp)
+	}
+
+	// 12. API Key lifecycle: ListAPIKeys + immediate RevokeAPIKeyByPrefix (200 OK -> 401 Unauthorized)
+	tempKey, err := auth.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.InsertAPIKey(ctx, sqlcgen.InsertAPIKeyParams{
+		KeyID:     tempKey.KeyID,
+		KeyPrefix: tempKey.KeyPrefix,
+		KeyHash:   tempKey.Hash,
+		OwnerName: "revoke-test",
+		Tier:      "developer",
+	}); err != nil {
+		t.Fatalf("insert temp key: %v", err)
+	}
+	rBefore, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/datasets/current", nil)
+	rBefore.Header.Set("X-API-Key", tempKey.Plaintext)
+	resBefore, err := http.DefaultClient.Do(rBefore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resBefore.Body.Close()
+	if resBefore.StatusCode != http.StatusOK {
+		t.Fatalf("temp key before revoke = %d, want 200", resBefore.StatusCode)
+	}
+	if keys, err := q.ListAPIKeys(ctx); err != nil || len(keys) == 0 {
+		t.Fatalf("ListAPIKeys failed: len=%d err=%v", len(keys), err)
+	}
+	if revoked, err := q.RevokeAPIKeyByPrefix(ctx, tempKey.KeyPrefix); err != nil || revoked.IsActive {
+		t.Fatalf("RevokeAPIKeyByPrefix failed: revoked=%+v err=%v", revoked, err)
+	}
+	rAfter, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/datasets/current", nil)
+	rAfter.Header.Set("X-API-Key", tempKey.Plaintext)
+	resAfter, err := http.DefaultClient.Do(rAfter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resAfter.Body.Close()
+	if resAfter.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("revoked key status = %d, want 401", resAfter.StatusCode)
 	}
 }
 

@@ -17,7 +17,11 @@ import (
 	"github.com/Khatchi/rxguard/internal/etl/sources"
 	"github.com/Khatchi/rxguard/internal/infra/postgres"
 	"github.com/Khatchi/rxguard/internal/infra/postgres/sqlcgen"
+	"github.com/jackc/pgx/v5"
 )
+
+// version is stamped at build time via -ldflags="-X main.version=<tag>".
+var version = "dev"
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -31,7 +35,12 @@ func main() {
 
 func run(logger *slog.Logger, args []string) error {
 	if len(args) < 1 {
-		return errors.New("usage: etl <migrate|seed|ingest-us|ingest-global|verify|prune|create-key|fetch-dpd> [flags]")
+		return errors.New("usage: etl <migrate|seed|ingest-us|ingest-global|verify|prune|create-key|list-keys|revoke-key|fetch-dpd|version> [flags]")
+	}
+
+	if args[0] == "version" {
+		fmt.Println(version)
+		return nil
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -282,6 +291,56 @@ func run(logger *slog.Logger, args []string) error {
 		fmt.Println(gk.Plaintext)
 		return nil
 
+	case "list-keys":
+		fs := flag.NewFlagSet("list-keys", flag.ContinueOnError)
+		activeOnly := fs.Bool("active-only", false, "show only currently active (non-revoked) API keys")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+
+		q := sqlcgen.New(pool)
+		rows, err := q.ListAPIKeys(ctx)
+		if err != nil {
+			return fmt.Errorf("list api keys: %w", err)
+		}
+		out := make([]sqlcgen.ListAPIKeysRow, 0, len(rows))
+		for _, row := range rows {
+			if *activeOnly && !row.IsActive {
+				continue
+			}
+			out = append(out, row)
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(out)
+
+	case "revoke-key":
+		fs := flag.NewFlagSet("revoke-key", flag.ContinueOnError)
+		prefix := fs.String("prefix", "", "8-hex key prefix to revoke (e.g. a1b2c3d4)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		trimmed := strings.TrimSpace(*prefix)
+		if trimmed == "" {
+			return errors.New("revoke-key requires --prefix <key_prefix>")
+		}
+
+		q := sqlcgen.New(pool)
+		revoked, err := q.RevokeAPIKeyByPrefix(ctx, trimmed)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("no active api key found with prefix %q", trimmed)
+			}
+			return fmt.Errorf("revoke api key %q: %w", trimmed, err)
+		}
+		logger.Info("api key revoked",
+			"key_id", revoked.KeyID.String(),
+			"key_prefix", revoked.KeyPrefix,
+			"owner", revoked.OwnerName,
+			"tier", revoked.Tier,
+		)
+		return nil
+
 	case "prune":
 		fs := flag.NewFlagSet("prune", flag.ContinueOnError)
 		keep := fs.Int("keep", 2, "number of dataset snapshots to keep (always preserves active version)")
@@ -301,7 +360,7 @@ func run(logger *slog.Logger, args []string) error {
 		return nil
 
 	default:
-		return fmt.Errorf("unknown command %q (expected migrate, seed, ingest-us, ingest-global, verify, prune, create-key, or fetch-dpd)", args[0])
+		return fmt.Errorf("unknown command %q (expected migrate, seed, ingest-us, ingest-global, verify, prune, create-key, list-keys, revoke-key, fetch-dpd, or version)", args[0])
 	}
 }
 

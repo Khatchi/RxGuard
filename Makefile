@@ -1,12 +1,12 @@
 ifneq (,$(wildcard .env))
 include .env
-export PORT LOG_LEVEL ENV DATABASE_URL REDIS_URL AUTH_DISABLED RATE_LIMIT_FREE RATE_LIMIT_DEVELOPER RATE_LIMIT_ENTERPRISE RATE_LIMIT_WINDOW_SECONDS OPENFDA_API_KEY
+export PORT LOG_LEVEL ENV DATABASE_URL REDIS_URL AUTH_DISABLED CORS_ALLOWED_ORIGINS RATE_LIMIT_FREE RATE_LIMIT_DEVELOPER RATE_LIMIT_ENTERPRISE RATE_LIMIT_WINDOW_SECONDS OPENFDA_API_KEY
 endif
 
 DATABASE_URL ?= postgres://rxguard:rxguard_dev@localhost:5439/rxguard?sslmode=disable
 REDIS_URL ?= redis://localhost:6380/0
 
-.PHONY: up down sqlc migrate seed ingest-us ingest-us-sample refresh-us verify prune create-key run-api test test-clinical test-integration bench vet
+.PHONY: up down sqlc migrate seed ingest-us ingest-us-sample refresh-us verify prune create-key list-keys revoke-key run-api test test-clinical test-integration bench vet
 
 up:
 	docker compose -f deployments/docker-compose.yml up -d
@@ -39,6 +39,12 @@ prune:
 
 create-key:
 	DATABASE_URL="$(DATABASE_URL)" go run ./cmd/etl create-key --owner "$${OWNER:-local-dev}" --tier "$${TIER:-developer}"
+
+list-keys:
+	DATABASE_URL="$(DATABASE_URL)" go run ./cmd/etl list-keys
+
+revoke-key:
+	DATABASE_URL="$(DATABASE_URL)" go run ./cmd/etl revoke-key --prefix "$(PREFIX)"
 
 run-api:
 	DATABASE_URL="$(DATABASE_URL)" REDIS_URL="$(REDIS_URL)" go run ./cmd/api

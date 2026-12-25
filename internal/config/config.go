@@ -26,6 +26,7 @@ type APIConfig struct {
 	DatabaseURL         string
 	RedisURL            string
 	AuthDisabled        bool
+	CORSAllowedOrigins  []string
 	RateLimitFree       int
 	RateLimitDeveloper  int
 	RateLimitEnterprise int
@@ -73,6 +74,11 @@ func LoadAPI() (APIConfig, error) {
 		return APIConfig{}, errors.New("auth cannot be disabled when ENV=production")
 	}
 
+	corsOrigins, err := parseCORSOrigins("CORS_ALLOWED_ORIGINS")
+	if err != nil {
+		return APIConfig{}, err
+	}
+
 	rlFree, err := parsePositiveInt("RATE_LIMIT_FREE", 100)
 	if err != nil {
 		return APIConfig{}, err
@@ -97,6 +103,7 @@ func LoadAPI() (APIConfig, error) {
 		DatabaseURL:         dbURL,
 		RedisURL:            redisURL,
 		AuthDisabled:        authDisabled,
+		CORSAllowedOrigins:  corsOrigins,
 		RateLimitFree:       rlFree,
 		RateLimitDeveloper:  rlDev,
 		RateLimitEnterprise: rlEnt,
@@ -166,11 +173,39 @@ func parseRedisURL(key, fallback string) (string, error) {
 	if raw == "" {
 		return fallback, nil
 	}
+	if strings.EqualFold(raw, "disabled") || strings.EqualFold(raw, "none") {
+		return "", nil
+	}
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "redis" && u.Scheme != "rediss") || u.Host == "" {
-		return "", fmt.Errorf("invalid %s: must be a valid redis or rediss URL", key)
+		return "", fmt.Errorf("invalid %s: must be a valid redis/rediss URL or disabled", key)
 	}
 	return raw, nil
+}
+
+// parseCORSOrigins validates comma-separated HTTP(S) origins (or wildcard "*").
+func parseCORSOrigins(key string) ([]string, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil, nil
+	}
+	var out []string
+	for part := range strings.SplitSeq(raw, ",") {
+		origin := strings.TrimSpace(part)
+		if origin == "" {
+			continue
+		}
+		if origin == "*" {
+			out = append(out, "*")
+			continue
+		}
+		u, err := url.Parse(origin)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+			return nil, fmt.Errorf("invalid %s entry %q: must be * or an http(s) origin without path/query", key, origin)
+		}
+		out = append(out, u.Scheme+"://"+u.Host)
+	}
+	return out, nil
 }
 
 func parseBool(key string, fallback bool) (bool, error) {

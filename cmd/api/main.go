@@ -23,6 +23,9 @@ import (
 
 type redisPinger struct{ client *redis.Client }
 
+// version is stamped at build time via -ldflags="-X main.version=<tag>".
+var version = "dev"
+
 func (p redisPinger) Ping(ctx context.Context) error {
 	return p.client.Ping(ctx).Err()
 }
@@ -59,16 +62,20 @@ func run() error {
 	var cache app.Cache
 	var limiter httpapi.Limiter
 
-	if opt, err := redis.ParseURL(cfg.RedisURL); err == nil {
-		rdb := redis.NewClient(opt)
-		defer func() { _ = rdb.Close() }()
-		if err := rdb.Ping(ctx).Err(); err != nil {
-			logger.Warn("redis unavailable at startup; continuing without cache/ratelimit", "error", err)
-		} else {
-			checkers = append(checkers, redisPinger{client: rdb})
-			cache = redisinfra.NewCache(rdb)
-			limiter = redisinfra.NewRateLimiter(rdb)
+	if cfg.RedisURL != "" {
+		if opt, err := redis.ParseURL(cfg.RedisURL); err == nil {
+			rdb := redis.NewClient(opt)
+			defer func() { _ = rdb.Close() }()
+			if err := rdb.Ping(ctx).Err(); err != nil {
+				logger.Warn("redis unavailable at startup; continuing without cache/ratelimit", "error", err)
+			} else {
+				checkers = append(checkers, redisPinger{client: rdb})
+				cache = redisinfra.NewCache(rdb)
+				limiter = redisinfra.NewRateLimiter(rdb)
+			}
 		}
+	} else {
+		logger.Info("redis explicitly disabled via REDIS_URL=disabled; running without cache/ratelimit")
 	}
 
 	rlCfg := httpapi.RateLimitConfig{
@@ -111,13 +118,15 @@ func run() error {
 	refreshMetrics(ctx)
 
 	router := httpapi.NewRouter(svc, logger, httpapi.RouterOptions{
-		Readiness:     checkers,
-		KeyStore:      keyStore,
-		RateLimiter:   limiter,
-		RateLimitCfg:  rlCfg,
-		Metrics:       promMetrics,
-		EnableTracing: true,
-		DisableAuth:   cfg.AuthDisabled,
+		Readiness:          checkers,
+		KeyStore:           keyStore,
+		RateLimiter:        limiter,
+		RateLimitCfg:       rlCfg,
+		Metrics:            promMetrics,
+		CORSAllowedOrigins: cfg.CORSAllowedOrigins,
+		Version:            version,
+		EnableTracing:      true,
+		DisableAuth:        cfg.AuthDisabled,
 	})
 
 	srv := &http.Server{
@@ -131,7 +140,7 @@ func run() error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("rxguard-api listening", "addr", srv.Addr, "env", cfg.Env, "auth_enabled", !cfg.AuthDisabled)
+		logger.Info("rxguard-api listening", "addr", srv.Addr, "env", cfg.Env, "version", version, "auth_enabled", !cfg.AuthDisabled)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}

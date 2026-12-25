@@ -199,3 +199,39 @@ func TestDecodeStrictJSON_RejectsUnknownFieldsAndTrailingData(t *testing.T) {
 		})
 	}
 }
+
+// TestSecurityHeadersAndCORS verifies browser security headers and allowlisted/preflight CORS behavior.
+func TestSecurityHeadersAndCORS(t *testing.T) {
+	r := chi.NewRouter()
+	r.Use(SecurityHeaders())
+	r.Use(CORS([]string{"https://app.example.com"}))
+	r.Get("/ping", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	// Allowed preflight OPTIONS returns 204 + CORS + security headers.
+	preReq := httptest.NewRequest(http.MethodOptions, "/ping", nil)
+	preReq.Header.Set("Origin", "https://app.example.com")
+	preReq.Header.Set("Access-Control-Request-Method", "POST")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, preReq)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("allowed preflight status = %d, want 204", rec.Code)
+	}
+	if rec.Header().Get("Access-Control-Allow-Origin") != "https://app.example.com" {
+		t.Fatalf("unexpected ACAO header: %q", rec.Header().Get("Access-Control-Allow-Origin"))
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" || rec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("missing security headers: %+v", rec.Header())
+	}
+
+	// Disallowed origin preflight returns 403 without ACAO.
+	badReq := httptest.NewRequest(http.MethodOptions, "/ping", nil)
+	badReq.Header.Set("Origin", "https://evil.example.net")
+	badReq.Header.Set("Access-Control-Request-Method", "POST")
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, badReq)
+	if rec.Code != http.StatusForbidden || rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("disallowed preflight = %d / ACAO=%q, want 403 / empty", rec.Code, rec.Header().Get("Access-Control-Allow-Origin"))
+	}
+}

@@ -13,8 +13,8 @@ func clearConfigEnv(t *testing.T) {
 	t.Helper()
 	keys := []string{
 		"PORT", "ENV", "LOG_LEVEL", "DATABASE_URL", "REDIS_URL",
-		"AUTH_DISABLED", "RATE_LIMIT_FREE", "RATE_LIMIT_DEVELOPER",
-		"RATE_LIMIT_ENTERPRISE", "RATE_LIMIT_WINDOW_SECONDS",
+		"AUTH_DISABLED", "CORS_ALLOWED_ORIGINS", "RATE_LIMIT_FREE",
+		"RATE_LIMIT_DEVELOPER", "RATE_LIMIT_ENTERPRISE", "RATE_LIMIT_WINDOW_SECONDS",
 	}
 	for _, k := range keys {
 		t.Setenv(k, "")
@@ -58,8 +58,9 @@ func TestLoadAPI_Overrides(t *testing.T) {
 	t.Setenv("PORT", "9090")
 	t.Setenv("ENV", "staging")
 	t.Setenv("LOG_LEVEL", "debug")
-	t.Setenv("REDIS_URL", "rediss://cache.internal:6379/1")
+	t.Setenv("REDIS_URL", "disabled")
 	t.Setenv("AUTH_DISABLED", "true")
+	t.Setenv("CORS_ALLOWED_ORIGINS", "https://app.example.com, http://localhost:3000/")
 	t.Setenv("RATE_LIMIT_FREE", "50")
 	t.Setenv("RATE_LIMIT_DEVELOPER", "5000")
 	t.Setenv("RATE_LIMIT_ENTERPRISE", "50000")
@@ -69,8 +70,11 @@ func TestLoadAPI_Overrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadAPI() unexpected error: %v", err)
 	}
-	if cfg.Port != 9090 || cfg.Env != EnvStaging || cfg.LogLevel != slog.LevelDebug {
+	if cfg.Port != 9090 || cfg.Env != EnvStaging || cfg.LogLevel != slog.LevelDebug || cfg.RedisURL != "" {
 		t.Fatalf("unexpected overrides: %+v", cfg)
+	}
+	if len(cfg.CORSAllowedOrigins) != 2 || cfg.CORSAllowedOrigins[0] != "https://app.example.com" || cfg.CORSAllowedOrigins[1] != "http://localhost:3000" {
+		t.Fatalf("unexpected CORSAllowedOrigins: %+v", cfg.CORSAllowedOrigins)
 	}
 	if !cfg.AuthDisabled || cfg.RateLimitFree != 50 || cfg.RateLimitWindow != time.Minute {
 		t.Fatalf("unexpected auth/rate-limit overrides: %+v", cfg)
@@ -142,6 +146,16 @@ func TestLoadAPI_ValidationErrors(t *testing.T) {
 			name:    "negative RATE_LIMIT_WINDOW_SECONDS",
 			env:     map[string]string{"RATE_LIMIT_WINDOW_SECONDS": "-10"},
 			wantErr: "RATE_LIMIT_WINDOW_SECONDS",
+		},
+		{
+			name:    "invalid CORS origin with path",
+			env:     map[string]string{"CORS_ALLOWED_ORIGINS": "https://app.example.com/api"},
+			wantErr: "CORS_ALLOWED_ORIGINS",
+		},
+		{
+			name:    "invalid CORS origin scheme",
+			env:     map[string]string{"CORS_ALLOWED_ORIGINS": "ftp://example.com"},
+			wantErr: "CORS_ALLOWED_ORIGINS",
 		},
 	}
 
